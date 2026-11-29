@@ -71,3 +71,12 @@ LZ-AUFTRAG
 - Repos löschen geht absichtlich **nicht** per Auftrag (nur Maske 10).
 - Unbekannte Aktion / `version` größer als die App kennt → App meldet „erst Link-Zentrale aktualisieren“.
 - Sehr große Aufträge (> ca. 5 MB) besser auf mehrere Blöcke aufteilen.
+
+## 🆕 Neue App – immer gleich mitliefern (Regel für alle Chats)
+Beim Erstellen einer App gibt Claude **sofort** einen LZ-AUFTRAG mit, der alles auf GitHub anlegt:
+1. `repo` Quell-Repo `<App>` (privat oder öffentlich) + `repo` `<App>-Updates` (**öffentlich**)
+2. `dateien` – kompletter Code inkl. `.github/workflows/build.yml` (baut, testet, veröffentlicht `v1.N` mit `<App>.apk`/`.exe` ins Update-Repo; Vorlage: Link-Zentrale / bankvergleich)
+3. `secret` – `UPDATE_TOKEN: "@token"`, `FEEDBACK_TOKEN`, `KEYSTORE_B64: "@KEYSTORE_B64"`, `KEYSTORE_PASS: "@KEYSTORE_PASS"`
+4. `dateien` ins Update-Repo: `README.md`, `link-zentrale.json` (Beschreibung, Tester-Text, Links)
+5. `build`
+In der App selbst immer eingebaut: **Update-Funktion** (prüft `<App>-Updates/releases/latest`), **Bewertung** und **Fehlerbericht** (als Issues `[⭐ Bewertung ★★★★☆] …` / `[🐞 Fehler] …` im Update-Repo).
