@@ -657,8 +657,44 @@ public class MainForm : Form
                     if (u != "") row.Controls.Add(Btn("↗ Öffnen", () => Open(u), SOFT));
                     auftragPanel.Controls.Add(row);
                     return $"📝 {t} – Knöpfe oben: kopieren/öffnen";
+                case "formular":
+                {
+                    var ft = st.S("titel"); var fu = st.S("url"); var fx = st.S("text");
+                    var box = Stack();
+                    box.Controls.Add(Lbl("🧾 " + ft, 10, true));
+                    var top = Row();
+                    if (fu != "") top.Controls.Add(Btn("↗ Seite öffnen", () => Open(fu), BLUE));
+                    if (fx != "") top.Controls.Add(Btn("📋 Text kopieren", () => Copy(fx), SOFT));
+                    box.Controls.Add(top);
+                    foreach (var (fn, fw) in Auftrag.Felder(st))
+                    {
+                        var lw = Lbl($"{fn}: {(fw.Length > 120 ? fw[..120] + "…" : fw)}", 9, false, SOFT); lw.MaximumSize = new Size(W - 120, 0);
+                        box.Controls.Add(Row(Btn("📋", () => Copy(fw), BLUE, 44), lw));
+                    }
+                    auftragPanel.Controls.Add(box);
+                    return $"🧾 {ft} – Knöpfe oben: Seite öffnen, Felder kopieren";
+                }
+                case "workflow":
+                {
+                    var rr = await Gh.RepoOf(st.Repo);
+                    try { return await Gh.Build(rr, st.S("datei")); }
+                    catch (Exception e) when (!e.Message.Contains("nicht gefunden")) { await Task.Delay(6000); return await Gh.Build(rr, st.S("datei")); }
+                }
+                case "github_issue": return await Gh.GithubIssue(st.Repo, st.S("titel"), st.S("text"));
+                case "github_pr": return await Gh.GithubPr(st.Repo, st.S("pfad"), st.S("zeile"), st.S("nach"), st.S("titel"), st.S("text"));
+                case "codeberg_issue": return await Gh.CodebergIssue(st.Repo, st.S("titel"), st.S("text"), Key(st));
+                case "gitlab_issue": return await Gh.GitlabIssue(st.Repo, st.S("titel"), st.S("text"), Key(st));
+                case "mastodon": return await Gh.Mastodon(st.S("instanz"), st.S("text"), Key(st));
+                case "devto": return await Gh.Devto(st.S("titel"), st.S("text"), st.O["tags"] as System.Text.Json.Nodes.JsonArray, st.B("entwurf") != false, Key(st));
                 default: throw new Exception("unbekannt");
             }
+        }
+        // Schlüssel für fremde Seiten kommt nur aus dem Tresor
+        static string Key(Schritt st)
+        {
+            var n = Auftrag.Ref(st.S("token")) ?? throw new Exception("token fehlt");
+            var v = Store.Vault(n);
+            return v != "" ? v : throw new Exception($"Wert für {n} fehlt im Tresor");
         }
         tb.TextChanged += (_, _) => Check();
         btnVault.Click += (_, _) =>

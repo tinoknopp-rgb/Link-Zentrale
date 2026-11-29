@@ -43,7 +43,25 @@ LZ-AUFTRAG
 | `build` | `repo` | Build starten (7) |
 | `neueste` | `repo`, `tag` | Version als neueste markieren (8) |
 | `version_loeschen` | `repo`, `tag` | Version löschen (8) |
-| `text` | `titel`, `text`, `url` | Für Seiten außerhalb von GitHub (F-Droid, IzzyOnDroid, winget, Foren …): zeigt Knöpfe **📋 Kopieren** und **↗ Öffnen** |
+| `text` | `titel`, `text`, `url` | Ein Text zum Kopieren + Seite öffnen |
+| `workflow` | `repo`, `datei` (z. B. `winget.yml`) | Genau diesen Workflow starten (z. B. winget-Anmeldung) |
+
+### 📣 Veröffentlichen auf anderen Seiten
+| aktion | Felder | Wirkung |
+|---|---|---|
+| `github_issue` | `repo` (auch fremd, `besitzer/repo`), `titel`, `text` | Eintrag (Issue) auf GitHub anlegen – mit dem GitHub-Token |
+| `github_pr` | `repo` (fremde Liste, z. B. `pcqpcq/open-source-android-apps`), `pfad`, `zeile`, `nach` (Zeile, hinter der eingefügt wird), `titel`, `text` | **Awesome-Listen:** Fork → Zweig → Zeile einfügen → Pull-Request, alles automatisch |
+| `codeberg_issue` | `repo` (z. B. `IzzyOnDroid/repodata`), `titel`, `text`, `token: "@CODEBERG_TOKEN"` | **IzzyOnDroid**-Anfrage |
+| `gitlab_issue` | `repo` (z. B. `fdroid/rfp`), `titel`, `text`, `token: "@GITLAB_TOKEN"` | **F-Droid**-Anfrage (RFP) |
+| `mastodon` | `instanz` (z. B. `mastodon.social`), `text`, `token: "@MASTODON_TOKEN"` | Beitrag posten |
+| `devto` | `titel`, `text` (Markdown), `tags` [ ], `entwurf` (Standard **true**), `token: "@DEVTO_KEY"` | Artikel – als Entwurf, du veröffentlichst selbst |
+| `formular` | `titel`, `url`, `text`, `felder` [ {`name`, `wert`} ] | Für Seiten **ohne** Schnittstelle (Reddit, Hacker News, Product Hunt, Uptodown, APKPure, Samsung, AlternativeTo, Foren, Chip/heise/Softpedia, X, LinkedIn): Knopf „↗ Seite öffnen“ + jedes Feld einzeln mit 📋 |
+
+- Schlüssel für fremde Seiten **nur** als Tresor-Name (`"@CODEBERG_TOKEN"`) – die App fragt beim ersten Mal danach und merkt ihn verschlüsselt. Echte Schlüssel im Auftrag werden abgelehnt.
+- Wo holt man die Schlüssel: Codeberg → Einstellungen → Anwendungen → Token (Recht `write:issue`) · GitLab → Preferences → Access Tokens (`api`) · Mastodon → Einstellungen → Entwicklung → Neue Anwendung (`write:statuses`) · dev.to → Settings → Extensions → API Key.
+- Vor jedem öffentlichen Beitrag (Issue, Pull-Request, Mastodon, veröffentlichter dev.to-Artikel) fragt die App extra nach.
+- Formular-Adressen gern mit vorausgefüllten Feldern, z. B. Reddit `https://www.reddit.com/r/androidapps/submit?title=…&text=…`, Hacker News `https://news.ycombinator.com/submitlink?u=…&t=…` (Werte URL-kodiert).
+- Reihenfolge, Seitenliste und Regeln für Beiträge: siehe `VEROEFFENTLICHEN.md`.
 
 ## Regeln
 - `repo` ohne Konto (`MeinTV`) → das in der App eingestellte Konto. Kein Konto/Name fest einbauen.

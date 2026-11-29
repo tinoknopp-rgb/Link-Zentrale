@@ -378,11 +378,13 @@ public static class Gh
         }).ToList();
     }
 
-    public static async Task<string> Build(Repo r)
+    /// <summary>datei = z. B. „winget.yml“ → genau diesen Workflow starten, sonst den ersten</summary>
+    public static async Task<string> Build(Repo r, string datei = "")
     {
         var a = J(Need(await Call("GET", $"/repos/{r.Full}/actions/workflows"), "Workflows lesen"))["workflows"]!.AsArray();
         if (a.Count == 0) throw new Exception($"{r.Name} hat keinen Build (Workflow)");
-        var wf = a[0]!;
+        var wf = datei == "" ? a[0]! : a.FirstOrDefault(w => (w!["path"]?.ToString() ?? "").EndsWith("/" + datei.Trim('/')))
+            ?? throw new Exception($"Workflow {datei} in {r.Name} nicht gefunden");
         Need(await Call("POST", $"/repos/{r.Full}/actions/workflows/{wf["id"]}/dispatches", new JsonObject { ["ref"] = r.Branch }), "Build starten");
         return $"🚀 Build „{wf["name"]}“ in {r.Name} gestartet";
     }
@@ -484,6 +486,73 @@ public static class Gh
             Need(await Call("PUT", $"/repos/{r.Full}/topics", new JsonObject { ["names"] = arr }), "Themen speichern");
         }
         return $"✅ Einstellungen von {r.Name} gespeichert";
+    }
+
+    // ---------------- Veröffentlichen auf anderen Seiten ----------------
+    /// <summary>Anfrage an eine fremde Seite (Codeberg, GitLab, Mastodon, dev.to) – nie mit dem GitHub-Token</summary>
+    static async Task<R> Ext(string method, string url, Dictionary<string, string> headers, JsonNode? body)
+    {
+        using var req = new HttpRequestMessage(new HttpMethod(method), url);
+        req.Headers.Accept.ParseAdd("application/json");
+        foreach (var (k, v) in headers) req.Headers.TryAddWithoutValidation(k, v);
+        if (body != null) req.Content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        using var res = await http.SendAsync(req);
+        return new R((int)res.StatusCode, await res.Content.ReadAsStringAsync(), "");
+    }
+
+    static R NeedExt(R r, string what)
+    {
+        if (r.Code is >= 200 and < 300) return r;
+        string m;
+        try { var o = JsonNode.Parse(r.Body); m = o?["message"]?.ToString() ?? o?["error"]?.ToString() ?? ""; } catch { m = r.Body.Length > 120 ? r.Body[..120] : r.Body; }
+        throw new Exception($"{what} fehlgeschlagen ({r.Code}): {m}" + (r.Code is 401 or 403 ? " – Schlüssel im Tresor prüfen" : ""));
+    }
+
+    static string Field(R r, string key) { try { return JsonNode.Parse(r.Body)?[key]?.ToString() ?? ""; } catch { return ""; } }
+
+    public static async Task<string> GithubIssue(string full, string title, string body) =>
+        "✅ Eintrag angelegt: " + Field(Need(await Call("POST", $"/repos/{full}/issues", new JsonObject { ["title"] = title, ["body"] = body }), "Eintrag anlegen"), "html_url");
+
+    /// <summary>Eine Zeile per Pull-Request in eine fremde Liste eintragen (z. B. Awesome-Listen): Fork → Zweig → Datei → PR</summary>
+    public static async Task<string> GithubPr(string up, string pfad, string zeile, string nach, string title, string body)
+    {
+        var baseB = J(Need(await Call("GET", $"/repos/{up}"), $"Repo {up} lesen"))["default_branch"]?.ToString() ?? "main";
+        var fork = J(Need(await Call("POST", $"/repos/{up}/forks", new JsonObject { ["default_branch_only"] = true }), "Fork anlegen"))["full_name"]!.ToString();
+        var ok = false;
+        for (int i = 0; i < 15 && !ok; i++) { ok = (await Call("GET", $"/repos/{fork}")).Code == 200; if (!ok) await Task.Delay(2000); }
+        if (!ok) throw new Exception($"Fork {fork} ist noch nicht fertig – Auftrag gleich nochmal ausführen");
+        var enc = string.Join("/", pfad.Trim('/').Split('/').Select(Uri.EscapeDataString));
+        var f = J(Need(await Call("GET", $"/repos/{up}/contents/{enc}?ref={baseB}"), $"Datei {pfad} lesen"));
+        var old = Encoding.UTF8.GetString(Convert.FromBase64String(f["content"]!.ToString().Replace("\n", "")));
+        var neu = Auftrag.InsertLine(old, zeile, nach);
+        var sha = J(Need(await Call("GET", $"/repos/{up}/git/ref/heads/{baseB}"), "Stand lesen"))["object"]!["sha"]!.ToString();
+        var branch = "link-zentrale-" + DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        Need(await Call("POST", $"/repos/{fork}/git/refs", new JsonObject { ["ref"] = "refs/heads/" + branch, ["sha"] = sha }), "Zweig anlegen");
+        Need(await Call("PUT", $"/repos/{fork}/contents/{enc}", new JsonObject
+            { ["message"] = title, ["branch"] = branch, ["sha"] = f["sha"]!.ToString(), ["content"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(neu)) }), "Datei ändern");
+        var pr = Need(await Call("POST", $"/repos/{up}/pulls", new JsonObject
+            { ["title"] = title, ["body"] = body, ["head"] = fork.Split('/')[0] + ":" + branch, ["base"] = baseB }), "Pull-Request");
+        return "✅ Pull-Request erstellt: " + Field(pr, "html_url");
+    }
+
+    public static async Task<string> CodebergIssue(string repo, string title, string body, string key) =>
+        "✅ Codeberg: " + Field(NeedExt(await Ext("POST", $"https://codeberg.org/api/v1/repos/{repo.Trim('/')}/issues",
+            new() { ["Authorization"] = "token " + key }, new JsonObject { ["title"] = title, ["body"] = body }), "Codeberg-Eintrag"), "html_url");
+
+    public static async Task<string> GitlabIssue(string project, string title, string body, string key) =>
+        "✅ GitLab: " + Field(NeedExt(await Ext("POST", $"https://gitlab.com/api/v4/projects/{Uri.EscapeDataString(project.Trim('/'))}/issues",
+            new() { ["PRIVATE-TOKEN"] = key }, new JsonObject { ["title"] = title, ["description"] = body }), "GitLab-Eintrag"), "web_url");
+
+    public static async Task<string> Mastodon(string instanz, string text, string key) =>
+        "✅ Mastodon: " + Field(NeedExt(await Ext("POST", $"https://{instanz.Replace("https://", "").Trim('/')}/api/v1/statuses",
+            new() { ["Authorization"] = "Bearer " + key }, new JsonObject { ["status"] = text }), "Mastodon-Beitrag"), "url");
+
+    public static async Task<string> Devto(string title, string md, JsonArray? tags, bool draft, string key)
+    {
+        var art = new JsonObject { ["title"] = title, ["body_markdown"] = md, ["published"] = !draft };
+        if (tags != null) art["tags"] = tags.DeepClone();
+        return "✅ dev.to" + (draft ? " (Entwurf): " : ": ") + Field(NeedExt(await Ext("POST", "https://dev.to/api/articles",
+            new() { ["api-key"] = key }, new JsonObject { ["article"] = art }), "dev.to-Artikel"), "url");
     }
 
     public static async Task<Rel> RelByTag(Repo r, string tag) =>

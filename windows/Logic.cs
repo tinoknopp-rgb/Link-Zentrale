@@ -61,7 +61,13 @@ public static class Auftrag
 {
     public const string MARKE = "LZ-AUFTRAG";
     public const int VERSION = 1;
-    public static readonly string[] AKTIONEN = { "repo", "dateien", "ordner", "secret", "einstellungen", "build", "neueste", "version_loeschen", "text" };
+    public static readonly string[] AKTIONEN = { "repo", "dateien", "ordner", "secret", "einstellungen", "build", "neueste", "version_loeschen", "text",
+        // Veröffentlichen auf anderen Seiten
+        "workflow", "github_issue", "github_pr", "codeberg_issue", "gitlab_issue", "mastodon", "devto", "formular" };
+    /// <summary>Schritte ohne eigenes Repo-Ziel des Kontos</summary>
+    static readonly string[] OHNE_REPO = { "text", "formular", "mastodon", "devto", "codeberg_issue", "gitlab_issue" };
+    /// <summary>Schritte, die etwas öffentlich auf fremden Seiten posten → vorher nachfragen</summary>
+    public static readonly string[] OEFFENTLICH = { "github_issue", "github_pr", "codeberg_issue", "gitlab_issue", "mastodon", "devto" };
 
     /// <summary>Nimmt den ganzen kopierten Text (auch mit ``` oder Chat-Text drumherum)</summary>
     public static Plan Parse(string text, string owner)
@@ -80,16 +86,25 @@ public static class Auftrag
             var a = (st["aktion"]?.ToString() ?? "").Trim().ToLowerInvariant();
             if (!AKTIONEN.Contains(a)) throw new Exception($"Schritt {i + 1}: unbekannte Aktion „{a}“ – erst Link-Zentrale aktualisieren");
             var r = (st["repo"]?.ToString() ?? "").Trim();
-            if (a != "text" && r == "") throw new Exception($"Schritt {i + 1} ({a}): „repo“ fehlt");
+            if (!OHNE_REPO.Contains(a) && r == "") throw new Exception($"Schritt {i + 1} ({a}): „repo“ fehlt");
             if (r != "" && owner == "" && !r.Contains('/')) throw new Exception("Erst Konto eintragen (👤 Konto)");
-            var step = new Schritt(a, r == "" ? "" : FullRepo(owner, r), st);
+            // Codeberg/GitLab-Ziele bleiben wie angegeben (fremde Seite), GitHub-Repos bekommen das Konto
+            var step = new Schritt(a, r == "" || a is "codeberg_issue" or "gitlab_issue" ? r : FullRepo(owner, r), st);
             switch (a)
             {
                 case "dateien": if (step.Dateien.Count == 0 || step.Dateien.Any(d => d.Pfad == "")) throw new Exception($"Schritt {i + 1}: Dateien ohne Pfad"); break;
                 case "secret": if (step.S("name") == "" || step.S("wert") == "") throw new Exception($"Schritt {i + 1}: Secret ohne Name/Wert"); break;
                 case "ordner": if (step.S("pfad") == "") throw new Exception($"Schritt {i + 1}: Ordner ohne Pfad"); break;
                 case "neueste": case "version_loeschen": if (step.S("tag") == "") throw new Exception($"Schritt {i + 1}: „tag“ fehlt"); break;
+                case "workflow": if (step.S("datei") == "") throw new Exception($"Schritt {i + 1}: „datei“ (Workflow) fehlt"); break;
+                case "github_issue": case "codeberg_issue": case "gitlab_issue": case "devto":
+                    if (step.S("titel") == "") throw new Exception($"Schritt {i + 1}: „titel“ fehlt"); break;
+                case "github_pr":
+                    if (step.S("pfad") == "" || step.S("zeile") == "" || step.S("titel") == "") throw new Exception($"Schritt {i + 1}: Pull-Request braucht „pfad“, „zeile“ und „titel“"); break;
+                case "mastodon": if (step.S("instanz") == "" || step.S("text") == "") throw new Exception($"Schritt {i + 1}: Mastodon braucht „instanz“ und „text“"); break;
             }
+            if (a is "codeberg_issue" or "gitlab_issue" or "mastodon" or "devto" && Ref(step.S("token")) == null)
+                throw new Exception($"Schritt {i + 1}: „token“ muss ein Tresor-Name sein, z. B. \"@CODEBERG_TOKEN\" – nie der echte Schlüssel");
             list.Add(step);
         }
         if (list.Count == 0) throw new Exception("Auftrag hat keine Schritte");
@@ -112,8 +127,23 @@ public static class Auftrag
     /// <summary>„@token“ = gespeicherter Token, „@NAME“ = Wert aus dem Tresor, sonst der Wert selbst</summary>
     public static string? Ref(string wert) => wert.StartsWith("@") ? wert[1..] : null;
 
-    public static List<string> Needs(Plan p) => p.Schritte.Where(s => s.Aktion == "secret").Select(s => Ref(s.S("wert")))
-        .Where(n => n != null && !n.Equals("token", StringComparison.OrdinalIgnoreCase)).Select(n => n!).Distinct().ToList();
+    public static List<string> Needs(Plan p) => p.Schritte.SelectMany(s => new[] { s.S("wert"), s.S("token") }).Select(Ref)
+        .Where(n => !string.IsNullOrEmpty(n) && !n.Equals("token", StringComparison.OrdinalIgnoreCase)).Select(n => n!).Distinct().ToList();
+
+    /// <summary>Zeile in eine Liste einfügen: nach der ersten Zeile, die „nach“ enthält – sonst ans Ende</summary>
+    public static string InsertLine(string text, string line, string nach)
+    {
+        var ls = text.Split('\n').ToList();
+        if (ls.Any(l => l.Trim() == line.Trim())) throw new Exception("Eintrag steht schon in der Datei");
+        var i = nach == "" ? -1 : ls.FindIndex(l => l.Contains(nach));
+        if (i >= 0) ls.Insert(i + 1, line);
+        else { while (ls.Count > 0 && string.IsNullOrWhiteSpace(ls[^1])) ls.RemoveAt(ls.Count - 1); ls.Add(line); ls.Add(""); }
+        return string.Join("\n", ls);
+    }
+
+    /// <summary>Felder eines Formular-Schritts: [{name, wert}]</summary>
+    public static List<(string Name, string Wert)> Felder(Schritt s) => s.O["felder"] is JsonArray a
+        ? a.OfType<JsonObject>().Select(f => (f["name"]?.ToString() ?? "", f["wert"]?.ToString() ?? "")).ToList() : new();
 
     public static string Describe(Schritt s)
     {
@@ -139,12 +169,20 @@ public static class Auftrag
             case "neueste": return $"⭐ {s.S("tag")} in {r} als neueste Version";
             case "version_loeschen": return $"🗑 Version {s.S("tag")} in {r} löschen";
             case "text": var t = s.S("titel"); return "📝 " + (t == "" ? "Text zum Kopieren" : t);
+            case "formular": var ft = s.S("titel"); return "🧾 " + (ft == "" ? "Formular" : ft) + $" – Seite öffnen + {Felder(s).Count} Felder zum Kopieren";
+            case "workflow": return $"⚙️ Workflow {s.S("datei")} in {r} starten";
+            case "github_issue": return $"🐙 Eintrag in {s.Repo}: {s.S("titel")}";
+            case "github_pr": return $"🔀 Pull-Request an {s.Repo} ({s.S("pfad")}): {s.S("titel")}";
+            case "codeberg_issue": return $"🏔 Codeberg-Eintrag in {s.Repo}: {s.S("titel")}";
+            case "gitlab_issue": return $"🦊 GitLab-Eintrag in {s.Repo}: {s.S("titel")}";
+            case "mastodon": return $"🐘 Mastodon-Beitrag auf {s.S("instanz")}";
+            case "devto": return $"✍️ dev.to-Artikel: {s.S("titel")}" + (s.B("entwurf") != false ? " (Entwurf)" : "");
             default: return s.Aktion;
         }
     }
 
     /// <summary>Schritte, die man nicht einfach rückgängig machen kann → extra nachfragen</summary>
     public static List<string> Warnings(Plan p) => p.Schritte.Where(s =>
-        s.Aktion == "version_loeschen" || (s.Aktion == "einstellungen" && s.B("oeffentlich") == true) ||
+        (OEFFENTLICH.Contains(s.Aktion) && !(s.Aktion == "devto" && s.B("entwurf") != false)) || s.Aktion == "version_loeschen" || (s.Aktion == "einstellungen" && s.B("oeffentlich") == true) ||
         (s.Aktion == "dateien" && s.Dateien.Any(d => d.Loeschen))).Select(Describe).ToList();
 }

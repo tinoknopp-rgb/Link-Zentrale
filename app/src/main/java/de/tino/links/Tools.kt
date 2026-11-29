@@ -178,10 +178,13 @@ object Api {
         }
     }
 
-    fun build(r: Repo): String {
+    /** datei = z. B. „winget.yml“ → genau diesen Workflow starten, sonst den ersten */
+    fun build(r: Repo, datei: String = ""): String {
         val a = JSONObject(need(call("GET", "/repos/${r.full}/actions/workflows"), "Workflows lesen").body).getJSONArray("workflows")
         if (a.length() == 0) throw Exception("${r.name} hat keinen Build (Workflow)")
-        val wf = a.getJSONObject(0)
+        val all = (0 until a.length()).map { a.getJSONObject(it) }
+        val wf = if (datei.isBlank()) all[0] else all.firstOrNull { it.optString("path").endsWith("/" + datei.trim('/')) }
+            ?: throw Exception("Workflow $datei in ${r.name} nicht gefunden")
         need(call("POST", "/repos/${r.full}/actions/workflows/${wf.getLong("id")}/dispatches", JSONObject().put("ref", r.branch)), "Build starten")
         return "🚀 Build „${wf.optString("name")}“ in ${r.name} gestartet"
     }
@@ -279,6 +282,76 @@ object Api {
         if (p.length() > 0) need(call("PATCH", "/repos/${r.full}", p), "Einstellungen speichern")
         s.o.optJSONArray("themen")?.let { need(call("PUT", "/repos/${r.full}/topics", JSONObject().put("names", it)), "Themen speichern") }
         return "✅ Einstellungen von ${r.name} gespeichert"
+    }
+
+    // ---------- Veröffentlichen auf anderen Seiten ----------
+    /** Anfrage an eine fremde Seite (Codeberg, GitLab, Mastodon, dev.to) – nie mit dem GitHub-Token */
+    fun ext(method: String, url: String, headers: Map<String, String>, body: JSONObject?): R {
+        val rb = body?.toString()?.toRequestBody("application/json".toMediaType()) ?: if (method == "POST") "".toRequestBody() else null
+        val req = Request.Builder().url(url).method(method, rb).header("User-Agent", "Link-Zentrale").header("Accept", "application/json")
+            .apply { headers.forEach { (k, v) -> header(k, v) } }.build()
+        http.newCall(req).execute().use { return R(it.code, it.body?.string() ?: "", "") }
+    }
+
+    private fun link(r: R, key: String) = try { JSONObject(r.body).optString(key) } catch (_: Exception) { "" }
+
+    fun githubIssue(full: String, title: String, body: String): String {
+        val r = need(call("POST", "/repos/$full/issues", JSONObject().put("title", title).put("body", body)), "Eintrag anlegen")
+        return "✅ Eintrag angelegt: ${link(r, "html_url")}"
+    }
+
+    /** Eine Zeile per Pull-Request in eine fremde Liste eintragen (z. B. Awesome-Listen): Fork → Zweig → Datei → PR */
+    fun githubPr(up: String, pfad: String, zeile: String, nach: String, title: String, body: String): String {
+        val upO = JSONObject(need(call("GET", "/repos/$up"), "Repo $up lesen").body)
+        val base = upO.optString("default_branch", "main")
+        val fork = JSONObject(need(call("POST", "/repos/$up/forks", JSONObject().put("default_branch_only", true)), "Fork anlegen").body).getString("full_name")
+        var ok = false
+        for (i in 0 until 15) { if (call("GET", "/repos/$fork").code == 200) { ok = true; break }; Thread.sleep(2000) }
+        if (!ok) throw Exception("Fork $fork ist noch nicht fertig – Auftrag gleich nochmal ausführen")
+        val enc = pfad.trim('/').split('/').joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+        val f = JSONObject(need(call("GET", "/repos/$up/contents/$enc?ref=$base"), "Datei $pfad lesen").body)
+        val old = String(Base64.decode(f.getString("content"), Base64.DEFAULT), Charsets.UTF_8)
+        val neu = Auftrag.insertLine(old, zeile, nach)
+        val sha = JSONObject(need(call("GET", "/repos/$up/git/ref/heads/$base"), "Stand lesen").body).getJSONObject("object").getString("sha")
+        val branch = "link-zentrale-" + System.currentTimeMillis() / 1000
+        need(call("POST", "/repos/$fork/git/refs", JSONObject().put("ref", "refs/heads/$branch").put("sha", sha)), "Zweig anlegen")
+        need(call("PUT", "/repos/$fork/contents/$enc", JSONObject().put("message", title).put("branch", branch).put("sha", f.getString("sha"))
+            .put("content", Base64.encodeToString(neu.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))), "Datei ändern")
+        val pr = need(call("POST", "/repos/$up/pulls", JSONObject().put("title", title).put("body", body)
+            .put("head", fork.substringBefore('/') + ":" + branch).put("base", base)), "Pull-Request")
+        return "✅ Pull-Request erstellt: ${link(pr, "html_url")}"
+    }
+
+    private fun needExt(r: R, what: String): R {
+        if (r.code in 200..299) return r
+        val m = try { JSONObject(r.body).let { it.optString("message").ifBlank { it.optString("error") } } } catch (_: Exception) { r.body.take(120) }
+        throw Exception("$what fehlgeschlagen (${r.code}): $m" + if (r.code == 401 || r.code == 403) " – Schlüssel im Tresor prüfen" else "")
+    }
+
+    fun codebergIssue(repo: String, title: String, body: String, key: String): String {
+        val r = needExt(ext("POST", "https://codeberg.org/api/v1/repos/${repo.trim('/')}/issues", mapOf("Authorization" to "token $key"),
+            JSONObject().put("title", title).put("body", body)), "Codeberg-Eintrag")
+        return "✅ Codeberg: ${link(r, "html_url")}"
+    }
+
+    fun gitlabIssue(project: String, title: String, body: String, key: String): String {
+        val id = java.net.URLEncoder.encode(project.trim('/'), "UTF-8")
+        val r = needExt(ext("POST", "https://gitlab.com/api/v4/projects/$id/issues", mapOf("PRIVATE-TOKEN" to key),
+            JSONObject().put("title", title).put("description", body)), "GitLab-Eintrag")
+        return "✅ GitLab: ${link(r, "web_url")}"
+    }
+
+    fun mastodon(instanz: String, text: String, key: String): String {
+        val host = instanz.removePrefix("https://").trim('/')
+        val r = needExt(ext("POST", "https://$host/api/v1/statuses", mapOf("Authorization" to "Bearer $key"), JSONObject().put("status", text)), "Mastodon-Beitrag")
+        return "✅ Mastodon: ${link(r, "url")}"
+    }
+
+    fun devto(title: String, md: String, tags: org.json.JSONArray?, draft: Boolean, key: String): String {
+        val art = JSONObject().put("title", title).put("body_markdown", md).put("published", !draft)
+        if (tags != null) art.put("tags", tags)
+        val r = needExt(ext("POST", "https://dev.to/api/articles", mapOf("api-key" to key), JSONObject().put("article", art)), "dev.to-Artikel")
+        return "✅ dev.to " + (if (draft) "(Entwurf): " else ": ") + link(r, "url")
     }
 
     fun relByTag(r: Repo, tag: String) = releases(r).firstOrNull { it.tag == tag } ?: throw Exception("Version $tag in ${r.name} nicht gefunden")

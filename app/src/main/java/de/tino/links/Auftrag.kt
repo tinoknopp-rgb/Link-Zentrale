@@ -20,7 +20,7 @@ private val A_PINK = Color(0xFFFF5C8A)
 
 /** Führt einen geprüften Auftrag aus – Schritt für Schritt, stoppt beim ersten Fehler */
 object AuftragRun {
-    class Hinweis(val titel: String, val text: String, val url: String)
+    class Hinweis(val titel: String, val text: String, val url: String, val felder: List<Pair<String, String>> = emptyList())
 
     fun run(p: Auftrag.Plan, token: String, vault: (String) -> String, log: (String) -> Unit, hint: (Hinweis) -> Unit): Boolean {
         p.schritte.forEachIndexed { i, s ->
@@ -51,7 +51,24 @@ object AuftragRun {
         "neueste" -> Api.repoOf(s.repo).let { Api.makeLatest(it, Api.relByTag(it, s.s("tag"))) }
         "version_loeschen" -> Api.repoOf(s.repo).let { Api.deleteRelease(it, Api.relByTag(it, s.s("tag"))) }
         "text" -> { hint(Hinweis(s.s("titel").ifBlank { "Text" }, s.s("text"), s.s("url"))); "📝 ${s.s("titel")} – unten kopieren/öffnen" }
+        "formular" -> { hint(Hinweis(s.s("titel").ifBlank { "Formular" }, s.s("text"), s.s("url"), Auftrag.felder(s))); "🧾 ${s.s("titel")} – unten öffnen und Felder kopieren" }
+        "workflow" -> {
+            val r = Api.repoOf(s.repo)
+            try { Api.build(r, s.s("datei")) } catch (e: Exception) { if (e.message?.contains("nicht gefunden") == true) throw e; Thread.sleep(6000); Api.build(r, s.s("datei")) }
+        }
+        "github_issue" -> Api.githubIssue(s.repo, s.s("titel"), s.s("text"))
+        "github_pr" -> Api.githubPr(s.repo, s.s("pfad"), s.s("zeile"), s.s("nach"), s.s("titel"), s.s("text"))
+        "codeberg_issue" -> Api.codebergIssue(s.repo, s.s("titel"), s.s("text"), key(s, vault))
+        "gitlab_issue" -> Api.gitlabIssue(s.repo, s.s("titel"), s.s("text"), key(s, vault))
+        "mastodon" -> Api.mastodon(s.s("instanz"), s.s("text"), key(s, vault))
+        "devto" -> Api.devto(s.s("titel"), s.s("text"), s.o.optJSONArray("tags"), s.b("entwurf") != false, key(s, vault))
         else -> throw Exception("unbekannt")
+    }
+
+    /** Schlüssel für fremde Seiten kommt nur aus dem Tresor */
+    private fun key(s: Auftrag.Schritt, vault: (String) -> String): String {
+        val n = Auftrag.ref(s.s("token")) ?: throw Exception("token fehlt")
+        return vault(n).ifBlank { throw Exception("Wert für $n fehlt im Tresor") }
     }
 }
 
@@ -127,8 +144,17 @@ fun AuftragSection(status: (String) -> Unit) {
                 Text(h.titel, color = Color.White, fontWeight = FontWeight.SemiBold)
                 if (h.text.isNotBlank()) Text(h.text.take(400), color = A_SOFT, fontSize = 12.sp)
                 Row {
+                    if (h.url.isNotBlank()) TextButton(onClick = { open(ctx, h.url) }) { Text("↗ Seite öffnen", color = A_BLUE) }
                     if (h.text.isNotBlank()) TextButton(onClick = { copy(ctx, h.text) }) { Text("📋 Kopieren", color = A_BLUE) }
-                    if (h.url.isNotBlank()) TextButton(onClick = { open(ctx, h.url) }) { Text("↗ Öffnen", color = A_BLUE) }
+                }
+                h.felder.forEach { (n, w) ->
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(n, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(w.take(160), color = A_SOFT, fontSize = 12.sp)
+                        }
+                        TextButton(onClick = { copy(ctx, w) }) { Text("📋", color = A_BLUE) }
+                    }
                 }
             }
         }

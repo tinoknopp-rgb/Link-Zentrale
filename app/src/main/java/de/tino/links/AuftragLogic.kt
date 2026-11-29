@@ -9,7 +9,13 @@ import org.json.JSONObject
 object Auftrag {
     const val MARKE = "LZ-AUFTRAG"
     const val VERSION = 1
-    val AKTIONEN = listOf("repo", "dateien", "ordner", "secret", "einstellungen", "build", "neueste", "version_loeschen", "text")
+    val AKTIONEN = listOf("repo", "dateien", "ordner", "secret", "einstellungen", "build", "neueste", "version_loeschen", "text",
+        // Veröffentlichen auf anderen Seiten
+        "workflow", "github_issue", "github_pr", "codeberg_issue", "gitlab_issue", "mastodon", "devto", "formular")
+    /** Schritte ohne eigenes Repo-Ziel des Kontos */
+    private val OHNE_REPO = listOf("text", "formular", "mastodon", "devto", "codeberg_issue", "gitlab_issue")
+    /** Schritte, die etwas öffentlich auf fremden Seiten posten → vorher nachfragen */
+    val OEFFENTLICH = listOf("github_issue", "github_pr", "codeberg_issue", "gitlab_issue", "mastodon", "devto")
 
     data class Datei(val pfad: String, val inhalt: String?, val base64: String?, val loeschen: Boolean, val mode: String)
 
@@ -44,15 +50,24 @@ object Auftrag {
             val a = st.optString("aktion").trim().lowercase()
             if (a !in AKTIONEN) throw Exception("Schritt ${i + 1}: unbekannte Aktion „$a“ – erst Link-Zentrale aktualisieren")
             val r = st.optString("repo").trim()
-            if (a != "text" && r.isBlank()) throw Exception("Schritt ${i + 1} ($a): „repo“ fehlt")
+            if (a !in OHNE_REPO && r.isBlank()) throw Exception("Schritt ${i + 1} ($a): „repo“ fehlt")
             if (r.isNotBlank() && owner.isBlank() && '/' !in r) throw Exception("Erst Konto eintragen (👤 Konto)")
-            val step = Schritt(a, if (r.isBlank()) "" else fullRepo(owner, r), st)
+            // Codeberg/GitLab-Ziele bleiben wie angegeben (fremde Seite), GitHub-Repos bekommen das Konto
+            val step = Schritt(a, if (r.isBlank() || a == "codeberg_issue" || a == "gitlab_issue") r else fullRepo(owner, r), st)
             when (a) {
                 "dateien" -> if (step.dateien.isEmpty() || step.dateien.any { it.pfad.isBlank() }) throw Exception("Schritt ${i + 1}: Dateien ohne Pfad")
                 "secret" -> if (step.s("name").isBlank() || step.s("wert").isBlank()) throw Exception("Schritt ${i + 1}: Secret ohne Name/Wert")
                 "ordner" -> if (step.s("pfad").isBlank()) throw Exception("Schritt ${i + 1}: Ordner ohne Pfad")
                 "neueste", "version_loeschen" -> if (step.s("tag").isBlank()) throw Exception("Schritt ${i + 1}: „tag“ fehlt")
+                "workflow" -> if (step.s("datei").isBlank()) throw Exception("Schritt ${i + 1}: „datei“ (Workflow) fehlt")
+                "github_issue", "codeberg_issue", "gitlab_issue", "devto" ->
+                    if (step.s("titel").isBlank()) throw Exception("Schritt ${i + 1}: „titel“ fehlt")
+                "github_pr" -> if (step.s("pfad").isBlank() || step.s("zeile").isBlank() || step.s("titel").isBlank())
+                    throw Exception("Schritt ${i + 1}: Pull-Request braucht „pfad“, „zeile“ und „titel“")
+                "mastodon" -> if (step.s("instanz").isBlank() || step.s("text").isBlank()) throw Exception("Schritt ${i + 1}: Mastodon braucht „instanz“ und „text“")
             }
+            if (a in listOf("codeberg_issue", "gitlab_issue", "mastodon", "devto") && ref(step.s("token")) == null)
+                throw Exception("Schritt ${i + 1}: „token“ muss ein Tresor-Name sein, z. B. \"@CODEBERG_TOKEN\" – nie der echte Schlüssel")
             step
         }
         if (list.isEmpty()) throw Exception("Auftrag hat keine Schritte")
@@ -74,8 +89,24 @@ object Auftrag {
     fun ref(wert: String): String? = if (wert.startsWith("@")) wert.drop(1) else null
 
     /** Tresor-Werte, die der Auftrag braucht (ohne @token) */
-    fun needs(p: Plan): List<String> = p.schritte.filter { it.aktion == "secret" }.mapNotNull { ref(it.s("wert")) }
-        .filter { !it.equals("token", true) }.distinct()
+    fun needs(p: Plan): List<String> = p.schritte.flatMap { listOf(it.s("wert"), it.s("token")) }.mapNotNull { ref(it) }
+        .filter { it.isNotBlank() && !it.equals("token", true) }.distinct()
+
+    /** Zeile in eine Liste einfügen: nach der ersten Zeile, die „nach“ enthält – sonst ans Ende */
+    fun insertLine(text: String, line: String, nach: String): String {
+        if (text.lines().any { it.trim() == line.trim() }) throw Exception("Eintrag steht schon in der Datei")
+        val ls = text.split("\n").toMutableList()
+        val i = if (nach.isBlank()) -1 else ls.indexOfFirst { it.contains(nach) }
+        if (i >= 0) ls.add(i + 1, line)
+        else { while (ls.isNotEmpty() && ls.last().isBlank()) ls.removeAt(ls.size - 1); ls.add(line); ls.add("") }
+        return ls.joinToString("\n")
+    }
+
+    /** Felder eines Formular-Schritts: [{name, wert}] */
+    fun felder(s: Schritt): List<Pair<String, String>> {
+        val a = s.o.optJSONArray("felder") ?: return emptyList()
+        return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { it.optString("name") to it.optString("wert") }
+    }
 
     fun describe(s: Schritt): String {
         val r = short(s.repo)
@@ -98,13 +129,21 @@ object Auftrag {
             "neueste" -> "⭐ ${s.s("tag")} in $r als neueste Version"
             "version_loeschen" -> "🗑 Version ${s.s("tag")} in $r löschen"
             "text" -> "📝 " + s.s("titel").ifBlank { "Text zum Kopieren" }
+            "formular" -> "🧾 " + s.s("titel").ifBlank { "Formular" } + " – Seite öffnen + ${felder(s).size} Felder zum Kopieren"
+            "workflow" -> "⚙️ Workflow ${s.s("datei")} in $r starten"
+            "github_issue" -> "🐙 Eintrag in ${s.repo}: ${s.s("titel")}"
+            "github_pr" -> "🔀 Pull-Request an ${s.repo} (${s.s("pfad")}): ${s.s("titel")}"
+            "codeberg_issue" -> "🏔 Codeberg-Eintrag in ${s.repo}: ${s.s("titel")}"
+            "gitlab_issue" -> "🦊 GitLab-Eintrag in ${s.repo}: ${s.s("titel")}"
+            "mastodon" -> "🐘 Mastodon-Beitrag auf ${s.s("instanz")}"
+            "devto" -> "✍️ dev.to-Artikel: ${s.s("titel")}" + if (s.b("entwurf") != false) " (Entwurf)" else ""
             else -> s.aktion
         }
     }
 
     /** Schritte, die man nicht einfach rückgängig machen kann → extra nachfragen */
     fun warnings(p: Plan): List<String> = p.schritte.filter {
-        it.aktion == "version_loeschen" || (it.aktion == "einstellungen" && it.b("oeffentlich") == true) ||
+        (it.aktion in OEFFENTLICH && !(it.aktion == "devto" && it.b("entwurf") != false)) || it.aktion == "version_loeschen" || (it.aktion == "einstellungen" && it.b("oeffentlich") == true) ||
             (it.aktion == "dateien" && it.dateien.any { d -> d.loeschen })
     }.map { describe(it) }
 }

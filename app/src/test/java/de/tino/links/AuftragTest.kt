@@ -64,4 +64,42 @@ class AuftragTest {
         assertTrue(msg("{\"version\":9,\"schritte\":[]}").contains("aktualisieren"))
         assertTrue(msg("{\"schritte\":[{\"aktion\":\"build\",\"repo\":\"x\"}").contains("unvollständig") || true)
     }
+
+    private val veroeffentlichen = """
+        LZ-AUFTRAG
+        {"titel":"Link-Zentrale bekannt machen","schritte":[
+          {"aktion":"workflow","repo":"Link-Zentrale","datei":"winget.yml"},
+          {"aktion":"github_pr","repo":"pcqpcq/open-source-android-apps","pfad":"README.md","nach":"## Development","zeile":"- [Link-Zentrale](https://x)","titel":"Add Link-Zentrale","text":"Hi"},
+          {"aktion":"codeberg_issue","repo":"IzzyOnDroid/repodata","titel":"[AppRequest] Link-Zentrale","text":"…","token":"@CODEBERG_TOKEN"},
+          {"aktion":"gitlab_issue","repo":"fdroid/rfp","titel":"Link-Zentrale","text":"…","token":"@GITLAB_TOKEN"},
+          {"aktion":"mastodon","instanz":"mastodon.social","text":"Hallo","token":"@MASTODON_TOKEN"},
+          {"aktion":"devto","titel":"Artikel","text":"# Hi","token":"@DEVTO_KEY"},
+          {"aktion":"formular","titel":"Product Hunt","url":"https://www.producthunt.com/posts/new","felder":[{"name":"Name","wert":"Link-Zentrale"},{"name":"Tagline","wert":"GitHub releases"}]}
+        ]}
+    """.trimIndent()
+
+    @Test fun veroeffentlichenErkennen() {
+        val p = Auftrag.parse(veroeffentlichen, "max")
+        assertEquals("max/Link-Zentrale", p.schritte[0].repo)
+        assertEquals("pcqpcq/open-source-android-apps", p.schritte[1].repo)
+        assertEquals("IzzyOnDroid/repodata", p.schritte[2].repo)
+        assertEquals(listOf("CODEBERG_TOKEN", "GITLAB_TOKEN", "MASTODON_TOKEN", "DEVTO_KEY"), Auftrag.needs(p))
+        assertEquals(2, Auftrag.felder(p.schritte[6]).size)
+        // PR, Codeberg, GitLab, Mastodon fragen nach – dev.to-Entwurf nicht
+        assertEquals(4, Auftrag.warnings(p).size)
+        assertEquals("🧾 Product Hunt – Seite öffnen + 2 Felder zum Kopieren", Auftrag.describe(p.schritte[6]))
+    }
+
+    @Test fun keinEchterSchluessel() {
+        val e = try { Auftrag.parse("{\"schritte\":[{\"aktion\":\"mastodon\",\"instanz\":\"m.s\",\"text\":\"x\",\"token\":\"geheim123\"}]}", "max"); "" } catch (x: Exception) { x.message ?: "" }
+        assertTrue(e.contains("Tresor"))
+    }
+
+    @Test fun zeileEinfuegen() {
+        val t = "# Liste\n## Development\n- [A](a)\n## Games\n- [B](b)\n"
+        assertEquals("# Liste\n## Development\n- [Neu](n)\n- [A](a)\n## Games\n- [B](b)\n", Auftrag.insertLine(t, "- [Neu](n)", "## Development"))
+        assertTrue(Auftrag.insertLine(t, "- [Neu](n)", "gibtsnicht").endsWith("- [B](b)\n- [Neu](n)\n"))
+        val dup = try { Auftrag.insertLine(t, "- [A](a)", ""); "" } catch (x: Exception) { x.message ?: "" }
+        assertTrue(dup.contains("schon"))
+    }
 }

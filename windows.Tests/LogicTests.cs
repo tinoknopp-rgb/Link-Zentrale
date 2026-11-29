@@ -95,3 +95,45 @@ public class AuftragTests
     [InlineData("{\"version\":9,\"schritte\":[]}", "aktualisieren")]
     public void FehlerKlar(string t, string teil) => Assert.Contains(teil, Assert.ThrowsAny<Exception>(() => Auftrag.Parse(t, "max")).Message);
 }
+
+public class VeroeffentlichenTests
+{
+    const string V = """
+        LZ-AUFTRAG
+        {"titel":"Link-Zentrale bekannt machen","schritte":[
+          {"aktion":"workflow","repo":"Link-Zentrale","datei":"winget.yml"},
+          {"aktion":"github_pr","repo":"pcqpcq/open-source-android-apps","pfad":"README.md","nach":"## Development","zeile":"- [Link-Zentrale](https://x)","titel":"Add Link-Zentrale","text":"Hi"},
+          {"aktion":"codeberg_issue","repo":"IzzyOnDroid/repodata","titel":"[AppRequest] Link-Zentrale","text":"…","token":"@CODEBERG_TOKEN"},
+          {"aktion":"gitlab_issue","repo":"fdroid/rfp","titel":"Link-Zentrale","text":"…","token":"@GITLAB_TOKEN"},
+          {"aktion":"mastodon","instanz":"mastodon.social","text":"Hallo","token":"@MASTODON_TOKEN"},
+          {"aktion":"devto","titel":"Artikel","text":"# Hi","token":"@DEVTO_KEY"},
+          {"aktion":"formular","titel":"Product Hunt","url":"https://www.producthunt.com/posts/new","felder":[{"name":"Name","wert":"Link-Zentrale"},{"name":"Tagline","wert":"GitHub releases"}]}
+        ]}
+        """;
+
+    [Fact]
+    public void Erkennen()
+    {
+        var p = Auftrag.Parse(V, "max");
+        Assert.Equal("max/Link-Zentrale", p.Schritte[0].Repo);
+        Assert.Equal("pcqpcq/open-source-android-apps", p.Schritte[1].Repo);
+        Assert.Equal("IzzyOnDroid/repodata", p.Schritte[2].Repo);
+        Assert.Equal(new[] { "CODEBERG_TOKEN", "GITLAB_TOKEN", "MASTODON_TOKEN", "DEVTO_KEY" }, Auftrag.Needs(p));
+        Assert.Equal(2, Auftrag.Felder(p.Schritte[6]).Count);
+        Assert.Equal(4, Auftrag.Warnings(p).Count);
+        Assert.Equal("🧾 Product Hunt – Seite öffnen + 2 Felder zum Kopieren", Auftrag.Describe(p.Schritte[6]));
+    }
+
+    [Fact]
+    public void KeinEchterSchluessel() =>
+        Assert.Contains("Tresor", Assert.ThrowsAny<Exception>(() => Auftrag.Parse("{\"schritte\":[{\"aktion\":\"mastodon\",\"instanz\":\"m.s\",\"text\":\"x\",\"token\":\"geheim123\"}]}", "max")).Message);
+
+    [Fact]
+    public void ZeileEinfuegen()
+    {
+        var t = "# Liste\n## Development\n- [A](a)\n## Games\n- [B](b)\n";
+        Assert.Equal("# Liste\n## Development\n- [Neu](n)\n- [A](a)\n## Games\n- [B](b)\n", Auftrag.InsertLine(t, "- [Neu](n)", "## Development"));
+        Assert.EndsWith("- [B](b)\n- [Neu](n)\n", Auftrag.InsertLine(t, "- [Neu](n)", "gibtsnicht"));
+        Assert.Contains("schon", Assert.ThrowsAny<Exception>(() => Auftrag.InsertLine(t, "- [A](a)", "")).Message);
+    }
+}
