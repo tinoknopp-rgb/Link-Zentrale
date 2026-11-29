@@ -302,7 +302,7 @@ public class MainForm : Form
             linksPanel.Controls.Add(h);
             var desc = ls.FirstOrDefault(l => l.Url.StartsWith("desc:"));
             if (desc != null) h.Controls.Add(Lbl(desc.Name, 10, false, SOFT));
-            foreach (var l in ls.Where(l => !l.IsMeta))
+            foreach (var l in ls.Where(l => !l.IsMeta).DistinctBy(l => l.Url + l.Own))   // doppelte Links nur einmal zeigen
             {
                 var c = Card("");
                 c.Controls.Add(Lbl(l.Name, 12, true));

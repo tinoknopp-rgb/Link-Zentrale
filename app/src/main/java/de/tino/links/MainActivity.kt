@@ -397,7 +397,8 @@ fun Screen() {
                     }
                 }
             }
-            items(ls.filter { !it.isMeta }, key = { it.url + it.own }) { l -> LinkCard(l) { own = own - l; Store.setOwn(ctx, own) } }
+            // doppelte Links (z. B. aus link-zentrale.json) nur einmal zeigen – gleiche Schlüssel lassen die Liste abstürzen
+            items(ls.filter { !it.isMeta }.distinctBy { it.url + it.own }, key = { "$proj|${it.url}|${it.own}" }) { l -> LinkCard(l) { own = own - l; Store.setOwn(ctx, own) } }
         }
         item {
             OutlinedButton(onClick = { add = true }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) { Text("➕ Eigenen Link hinzufügen", color = Color(0xFF8FD3FF)) }
