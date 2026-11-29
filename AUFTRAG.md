@@ -1,7 +1,8 @@
 # 📥 LZ-AUFTRAG – ein Code-Block für alles (Regeln für Claude-Chats)
 
 Der Nutzer kopiert **einen** Code-Block komplett und fügt ihn in der Link-Zentrale ein
-(🛠 Werkzeuge → **📥 Auftrag von Claude** → „Aus Zwischenablage einfügen“ → **▶ Ausführen**).
+(🛠 Werkzeuge → **📥 Auftrag von Claude** → „Aus Zwischenablage einfügen“ **oder** „📂 Aus Datei laden (.txt)“ → **▶ Ausführen**).
+Große Aufträge (ab ca. 50 KB) gibt Claude als Datei `LZ-AUFTRAG-<Projekt>.txt` statt als Code-Block – sonst wird der Chat abgeschnitten.
 Die App erkennt selbst, was in welche Maske gehört, zeigt vorher alle Schritte und führt sie dann mit dem gespeicherten Token aus.
 
 **Für Claude:** Alles, was auf GitHub passieren soll (Dateien, Repos, Secrets, Builds, Versionen, Einstellungen, Veröffentlichen),

@@ -1,6 +1,8 @@
 package de.tino.links
 
 import android.content.ClipboardManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -121,11 +123,21 @@ fun AuftragSection(status: (String) -> Unit) {
     }
 
     Section("📥 Auftrag von Claude") {
-        Text("Claude schreibt dir einen Code-Block (beginnt mit LZ-AUFTRAG). Komplett kopieren, hier einfügen – die App trägt alles selbst in die richtigen Masken ein.", color = A_SOFT, fontSize = 13.sp)
+        Text("Claude schreibt dir einen Code-Block oder eine Datei (beginnt mit LZ-AUFTRAG). Kopieren und einfügen oder Datei laden – die App trägt alles selbst in die richtigen Masken ein.", color = A_SOFT, fontSize = 13.sp)
         Btn("📋 Aus Zwischenablage einfügen", A_PINK) {
             val cm = ctx.getSystemService(ClipboardManager::class.java)
             check(cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString() ?: "")
         }
+        // Auftrag als Text-Datei (z. B. LZ-AUFTRAG-….txt aus Downloads) laden
+        val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) scope.launch {
+                val t = withContext(Dispatchers.IO) {
+                    try { ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) } } catch (e: Exception) { null }
+                }
+                if (t == null) err = "❌ Datei konnte nicht gelesen werden" else { check(t.removePrefix("\uFEFF")); status("📂 Auftrag aus Datei geladen") }
+            }
+        }
+        Btn("📂 Aus Datei laden (.txt)", A_PINK) { pickFile.launch(arrayOf("text/*", "application/json", "application/octet-stream", "*/*")) }
         val big = raw.length > 4000
         OutlinedTextField(if (big) "" else raw, { check(it) }, modifier = Modifier.fillMaxWidth().heightIn(max = 160.dp), maxLines = 6,
             label = { Text(if (big) "Auftrag eingefügt (${raw.length / 1024} KB)" else "… oder hier einfügen") })

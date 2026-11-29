@@ -490,7 +490,7 @@ public class MainForm : Form
         c9.Controls.Add(Wide("📎 Dateien auswählen", () =>
         {
             using var d = new OpenFileDialog { Multiselect = true, Title = Tr.T("Dateien zum Hochladen") };
-            if (d.ShowDialog(this) != DialogResult.OK) return;
+            if (d.ShowDialog() != DialogResult.OK) return;
             upFiles = d.FileNames;
             lbUp.Text = Tr.T($"{upFiles.Length} Datei(en): ") + string.Join(", ", upFiles.Select(Path.GetFileName));
         }));
@@ -579,7 +579,7 @@ public class MainForm : Form
     Control BuildAuftrag()
     {
         var c = Card("📥 Auftrag von Claude");
-        c.Controls.Add(Lbl("Claude schreibt dir einen Code-Block (beginnt mit LZ-AUFTRAG). Komplett kopieren, hier einfügen – die App trägt alles selbst in die richtigen Masken ein.", 9, false, SOFT));
+        c.Controls.Add(Lbl("Claude schreibt dir einen Code-Block oder eine Datei (beginnt mit LZ-AUFTRAG). Kopieren und einfügen oder Datei laden – die App trägt alles selbst in die richtigen Masken ein.", 9, false, SOFT));
         var tb = new TextBox
         {
             Multiline = true, ScrollBars = ScrollBars.Vertical, Width = W - 30, Height = 110, BackColor = INPUT, ForeColor = Color.White,
@@ -708,6 +708,13 @@ public class MainForm : Form
         };
         c.Controls.Add(Row(
             Btn("📋 Aus Zwischenablage einfügen", () => { try { tb.Text = Clipboard.GetText(); } catch { SetStatus("❌ Zwischenablage belegt – nochmal versuchen", true); } }, PINK),
+            Btn("📂 Aus Datei laden (.txt)", () =>
+            {
+                using var d = new OpenFileDialog { Title = Tr.T("Auftrag-Datei wählen"), Filter = "Auftrag (*.txt;*.json)|*.txt;*.json|Alle Dateien (*.*)|*.*" };
+                if (d.ShowDialog() != DialogResult.OK) return;
+                try { tb.Text = System.IO.File.ReadAllText(d.FileName, System.Text.Encoding.UTF8).TrimStart('\uFEFF'); SetStatus("📂 Auftrag aus Datei geladen"); }
+                catch (Exception ex) { SetStatus("❌ Datei konnte nicht gelesen werden: " + ex.Message, true); }
+            }, PINK),
             Btn("▶ Ausführen", async () => await Go())));
         c.Controls.Add(tb);
         c.Controls.Add(auftragPanel);
