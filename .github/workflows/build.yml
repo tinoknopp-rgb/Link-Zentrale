@@ -54,6 +54,26 @@ jobs:
           name: Link-Zentrale-EXE
           path: Link-Zentrale.exe
 
+  # Prüft, dass die Vorlagen für „🆕 Neue App“ wirklich bauen (veröffentlicht nichts)
+  vorlagen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Android-Vorlage einsetzen und bauen
+        run: python3 vorlagen/einsetzen.py android "$RUNNER_TEMP/a" && cd "$RUNNER_TEMP/a" && gradle testDebugUnitTest assembleRelease --no-daemon
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Windows-Vorlage einsetzen, testen, bauen
+        run: python3 vorlagen/einsetzen.py windows "$RUNNER_TEMP/w" && cd "$RUNNER_TEMP/w" && dotnet test tests/Tests.csproj && dotnet build app/TestApp.csproj -p:EnableWindowsTargeting=true
+
   publish:
     needs: [android, windows]
     if: github.ref == 'refs/heads/main'

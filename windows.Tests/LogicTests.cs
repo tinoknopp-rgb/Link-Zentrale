@@ -137,3 +137,91 @@ public class VeroeffentlichenTests
         Assert.Contains("schon", Assert.ThrowsAny<Exception>(() => Auftrag.InsertLine(t, "- [A](a)", "")).Message);
     }
 }
+
+public class PflegeTests
+{
+    [Fact]
+    public void ProjekteUndAmpel()
+    {
+        Assert.Equal(new[] { "bankvergleich", "MeinTV" }, Pflege.Projekte(new[] { "MeinTV", "MeinTV-Updates", "bankvergleich", "bankvergleich-Updates" }));
+        Assert.Equal("✅", Pflege.Ampel(new() { new Punkt("a", true) }));
+        Assert.Equal("⚠️", Pflege.Ampel(new() { new Punkt("a", true), new Punkt("b", false, Pflicht: false) }));
+        Assert.Equal("❌", Pflege.Ampel(new() { new Punkt("a", false) }));
+        var t = Pflege.ReparaturText("max", "MeinTV", new() { new Punkt("Secret UPDATE_TOKEN fehlt", false), new Punkt("Build ok", true) });
+        Assert.True(t.Contains("MeinTV") && t.Contains("UPDATE_TOKEN") && !t.Contains("Build ok"));
+    }
+
+    [Fact]
+    public void Fortsetzen()
+    {
+        Assert.True(Pflege.IstSperre("Repo anlegen: GitHub-Sperre – zu viele …"));
+        Assert.False(Pflege.IstSperre("Token ungültig"));
+        Assert.Equal(2, Pflege.FehlerSchritt(new() { "1/5 ✅ a", "2/5 ✅ b", "❌ 3/5 Repo x: kaputt" }));
+        Assert.Null(Pflege.FehlerSchritt(new() { "1/1 ✅" }));
+        var p = Auftrag.Parse("{\"schritte\":[{\"aktion\":\"build\",\"repo\":\"a\"},{\"aktion\":\"build\",\"repo\":\"b\"},{\"aktion\":\"build\",\"repo\":\"c\"}]}", "max");
+        Assert.Equal(new[] { "max/b", "max/c" }, Auftrag.Ab(p, 1).Schritte.Select(s => s.Repo));
+    }
+
+    [Fact]
+    public void Liste()
+    {
+        var p = Auftrag.Parse("""{"titel":"MeinTV: Tag 1","schritte":[{"aktion":"github_pr","repo":"x/awesome","pfad":"R.md","zeile":"- a","titel":"Add"},{"aktion":"formular","titel":"Uptodown","url":"https://developers.uptodown.com"},{"aktion":"workflow","repo":"MeinTV","datei":"winget.yml"},{"aktion":"build","repo":"MeinTV"}]}""", "max");
+        var e0 = Pflege.EintragFuer(p.Schritte[0], p.Titel, "✅ Pull-Request erstellt: https://github.com/x/awesome/pull/7", "2026-12-01")!;
+        Assert.Equal("MeinTV", e0.App); Assert.Equal("ok", e0.Status); Assert.Equal("https://github.com/x/awesome/pull/7", e0.Link);
+        var e1 = Pflege.EintragFuer(p.Schritte[1], p.Titel, "🧾 Uptodown", "d")!;
+        Assert.Equal("offen", e1.Status); Assert.Equal("https://developers.uptodown.com", e1.Link);
+        Assert.Equal("winget", Pflege.EintragFuer(p.Schritte[2], p.Titel, "🚀", "d")!.Ziel);
+        Assert.Null(Pflege.EintragFuer(p.Schritte[3], p.Titel, "🚀", "d"));
+        var l = Pflege.Merken(new(), e1); l = Pflege.Merken(l, e1 with { Status = "ok" });
+        Assert.Single(l); Assert.Equal("ok", l[0].Status);
+    }
+
+    [Fact]
+    public void Kommentare()
+    {
+        Assert.Equal("https://hacker-news.firebaseio.com/v0/item/42.json", Pflege.KommentarQuelle("https://news.ycombinator.com/item?id=42")!.Value.Url);
+        Assert.Equal("https://www.reddit.com/r/androidapps/comments/abc/.json", Pflege.KommentarQuelle("https://www.reddit.com/r/androidapps/comments/abc/my_app/")!.Value.Url);
+        Assert.Equal("https://api.github.com/repos/x/y/issues/5", Pflege.KommentarQuelle("https://github.com/x/y/pull/5")!.Value.Url);
+        Assert.Null(Pflege.KommentarQuelle("https://developers.uptodown.com"));
+        Assert.Equal(7, Pflege.KommentarZahl("hn", "{\"descendants\":7}"));
+        Assert.Equal(3, Pflege.KommentarZahl("reddit", "[{\"data\":{\"children\":[{\"data\":{\"num_comments\":3}}]}}]"));
+        Assert.Equal(-1, Pflege.KommentarZahl("hn", "kaputt"));
+    }
+
+    [Fact]
+    public void BuildFehler()
+    {
+        var log = "2026-12-01T10:00:00.1Z > Task :app:compileReleaseKotlin\n2026-12-01T10:00:01.2Z e: file:///x/Main.kt:12:5 Unresolved reference: foo\n" +
+            "2026-12-01T10:00:02.0Z warning: something deprecated\n2026-12-01T10:00:03.0Z * What went wrong:\n2026-12-01T10:00:03.1Z Execution failed for task ':app:compileReleaseKotlin'.\n" +
+            "2026-12-01T10:00:04.0Z ##[error]Process completed with exit code 1.";
+        var z = Pflege.FehlerZeilen(log);
+        Assert.Contains(z, x => x.StartsWith("e: file:///x/Main.kt:12:5"));
+        Assert.Contains("Execution failed for task ':app:compileReleaseKotlin'.", z);
+        Assert.DoesNotContain(z, x => x.Contains("warning"));
+    }
+
+    [Fact]
+    public void NeueApp()
+    {
+        Assert.Equal("io.github.tinoknopprgb.meintv", Pflege.Paket("tinoknopp-rgb", "MeinTV"));
+        Assert.True(Pflege.GueltigerName("Mein-TV2")); Assert.False(Pflege.GueltigerName("2x")); Assert.False(Pflege.GueltigerName("A-Updates"));
+        var p = Auftrag.Parse(Pflege.NeueApp("max", "Wetter", "android", false, "Zeigt das Wetter",
+            new() { ["app/src/main/java/{{PAKETPFAD}}/MainActivity.java"] = "package {{PAKET}}; // {{APP}}" }), "max");
+        Assert.Equal("Wetter: neue App anlegen", p.Titel);
+        Assert.Equal("max/Wetter-Updates", p.Schritte[1].Repo);
+        var code = p.Schritte[^1];
+        Assert.Equal("app/src/main/java/io/github/max/wetter/MainActivity.java", code.Dateien[0].Pfad);
+        Assert.Equal("package io.github.max.wetter; // Wetter", code.Dateien[0].Inhalt);
+        Assert.Equal(new[] { "FEEDBACK_TOKEN", "KEYSTORE_B64", "KEYSTORE_PASS" }, Auftrag.Needs(p));
+        Assert.Equal(new[] { "FEEDBACK_TOKEN" }, Auftrag.Needs(Auftrag.Parse(Pflege.NeueApp("max", "Tool", "windows", true, "", new() { ["a.txt"] = "" }), "max")));
+    }
+
+    [Fact]
+    public async Task Laden()
+    {
+        var p = Auftrag.Parse("{\"schritte\":[{\"aktion\":\"laden\",\"repo\":\"MeinTV\",\"pfad\":\"auftraege/tag2.txt\"},{\"aktion\":\"build\",\"repo\":\"MeinTV\"}]}", "max");
+        var x = await Auftrag.Expand(p, "max", (r, f) => Task.FromResult("LZ-AUFTRAG {\"schritte\":[{\"aktion\":\"ordner\",\"repo\":\"MeinTV\",\"pfad\":\"docs\"}]}"));
+        Assert.Equal(new[] { "ordner", "build" }, x.Schritte.Select(s => s.Aktion));
+        Assert.Contains("eigenen", Assert.ThrowsAny<Exception>(() => Auftrag.Parse("{\"schritte\":[{\"aktion\":\"laden\",\"repo\":\"boese/x\",\"pfad\":\"a\"}]}", "max")).Message);
+    }
+}

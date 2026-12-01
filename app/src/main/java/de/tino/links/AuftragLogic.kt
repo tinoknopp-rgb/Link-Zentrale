@@ -11,7 +11,7 @@ object Auftrag {
     const val VERSION = 1
     val AKTIONEN = listOf("repo", "dateien", "ordner", "secret", "einstellungen", "build", "neueste", "version_loeschen", "text",
         // Veröffentlichen auf anderen Seiten
-        "workflow", "github_issue", "github_pr", "codeberg_issue", "gitlab_issue", "mastodon", "devto", "formular")
+        "laden", "workflow", "github_issue", "github_pr", "codeberg_issue", "gitlab_issue", "mastodon", "devto", "formular")
     /** Schritte ohne eigenes Repo-Ziel des Kontos */
     private val OHNE_REPO = listOf("text", "formular", "mastodon", "devto", "codeberg_issue", "gitlab_issue")
     /** Schritte, die etwas öffentlich auf fremden Seiten posten → vorher nachfragen */
@@ -60,6 +60,8 @@ object Auftrag {
                 "ordner" -> if (step.s("pfad").isBlank()) throw Exception("Schritt ${i + 1}: Ordner ohne Pfad")
                 "neueste", "version_loeschen" -> if (step.s("tag").isBlank()) throw Exception("Schritt ${i + 1}: „tag“ fehlt")
                 "workflow" -> if (step.s("datei").isBlank()) throw Exception("Schritt ${i + 1}: „datei“ (Workflow) fehlt")
+                "laden" -> if (step.s("pfad").isBlank() || !step.repo.startsWith("$owner/", true))
+                    throw Exception("Schritt ${i + 1}: Auftrag-Datei nur aus deinen eigenen Repos (repo + pfad)")
                 "github_issue", "codeberg_issue", "gitlab_issue", "devto" ->
                     if (step.s("titel").isBlank()) throw Exception("Schritt ${i + 1}: „titel“ fehlt")
                 "github_pr" -> if (step.s("pfad").isBlank() || step.s("zeile").isBlank() || step.s("titel").isBlank())
@@ -131,6 +133,7 @@ object Auftrag {
             "text" -> "📝 " + s.s("titel").ifBlank { "Text zum Kopieren" }
             "formular" -> "🧾 " + s.s("titel").ifBlank { "Formular" } + " – Seite öffnen + ${felder(s).size} Felder zum Kopieren"
             "workflow" -> "⚙️ Workflow ${s.s("datei")} in $r starten"
+            "laden" -> "📥 Auftrag laden: $r/${s.s("pfad")}"
             "github_issue" -> "🐙 Eintrag in ${s.repo}: ${s.s("titel")}"
             "github_pr" -> "🔀 Pull-Request an ${s.repo} (${s.s("pfad")}): ${s.s("titel")}"
             "codeberg_issue" -> "🏔 Codeberg-Eintrag in ${s.repo}: ${s.s("titel")}"
@@ -142,6 +145,24 @@ object Auftrag {
     }
 
     /** Schritte, die man nicht einfach rückgängig machen kann → extra nachfragen */
+    /** Ersetzt „laden“-Schritte durch die Schritte der geladenen Datei (nur eine Ebene tief); fetch(repo, pfad) → Text */
+    fun expand(p: Plan, owner: String, fetch: (String, String) -> String): Plan {
+        if (p.schritte.none { it.aktion == "laden" }) return p
+        val out = mutableListOf<Schritt>()
+        p.schritte.forEach { s ->
+            if (s.aktion != "laden") out += s
+            else {
+                val sub = parse(fetch(s.repo, s.s("pfad")), owner)
+                if (sub.schritte.any { it.aktion == "laden" }) throw Exception("Eine geladene Auftrag-Datei darf nicht weiter laden")
+                out += sub.schritte
+            }
+        }
+        return Plan(p.titel, out)
+    }
+
+    /** Teil eines Auftrags ab Schritt i (0-basiert) – zum Fortsetzen nach einem Fehler */
+    fun ab(p: Plan, i: Int) = Plan(p.titel, p.schritte.drop(i.coerceIn(0, p.schritte.size)))
+
     fun warnings(p: Plan): List<String> = p.schritte.filter {
         (it.aktion in OEFFENTLICH && !(it.aktion == "devto" && it.b("entwurf") != false)) || it.aktion == "version_loeschen" || (it.aktion == "einstellungen" && it.b("oeffentlich") == true) ||
             (it.aktion == "dateien" && it.dateien.any { d -> d.loeschen })

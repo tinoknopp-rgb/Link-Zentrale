@@ -1,0 +1,45 @@
+name: Programm bauen
+on:
+  push:
+    paths-ignore: ['**.md', 'chats/**', 'dateien/**', 'auftraege/**']
+  workflow_dispatch:
+permissions:
+  contents: write
+env:
+  UT: ${{ secrets.UPDATE_TOKEN }}
+  FB: ${{ secrets.FEEDBACK_TOKEN }}
+  # Kein Konto fest im Code: Besitzer dieses Repos + /{{APP}}-Updates
+  APP_REPO: ${{ github.repository_owner }}/{{APP}}-Updates
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Tests
+        run: dotnet test tests/Tests.csproj
+      - name: EXE bauen
+        shell: bash
+        run: |
+          sed -i "s|APP_REPO = \"\"|APP_REPO = \"$APP_REPO\"|; s|FEEDBACK_TOKEN = \"\"|FEEDBACK_TOKEN = \"$FB\"|" app/Secrets.cs
+          dotnet publish "app/{{APP}}.csproj" -c Release -p:Version=1.$GITHUB_RUN_NUMBER -o out
+          cp "out/{{APP}}.exe" "{{APP}}.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: {{APP}}-EXE
+          path: {{APP}}.exe
+      - name: Neue Version im Update-Repo
+        if: github.ref == 'refs/heads/main' && env.UT != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          repository: ${{ env.APP_REPO }}
+          token: ${{ secrets.UPDATE_TOKEN }}
+          tag_name: v1.${{ github.run_number }}
+          name: {{APP}} 1.${{ github.run_number }}
+          body: |
+            💻 Windows: {{APP}}.exe
+            Fester Link (immer neueste Version): …/releases/latest/download/{{APP}}.exe
+          files: {{APP}}.exe
+          make_latest: true
