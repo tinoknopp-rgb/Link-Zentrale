@@ -103,7 +103,7 @@ public static class Gh
 
     public record R(int Code, string Body, string Scopes);
 
-    static async Task<R> Call(string method, string path, JsonNode? body = null, bool auth = true)
+    internal static async Task<R> Call(string method, string path, JsonNode? body = null, bool auth = true)
     {
         var url = path.StartsWith("http") ? path : "https://api.github.com" + path;
         using var req = new HttpRequestMessage(new HttpMethod(method), url);
@@ -117,7 +117,7 @@ public static class Gh
         return new R((int)res.StatusCode, txt, scopes);
     }
 
-    static R Need(R r, string what)
+    internal static R Need(R r, string what)
     {
         if (r.Code is >= 200 and < 300) return r;
         string m;
@@ -133,7 +133,7 @@ public static class Gh
         throw new Exception($"{what} fehlgeschlagen ({r.Code}): {m}{hint}");
     }
 
-    static JsonNode J(R r) => JsonNode.Parse(r.Body)!;
+    internal static JsonNode J(R r) => JsonNode.Parse(r.Body)!;
 
     // ---------------- Öffentliche Download-Links ----------------
     public static async Task<List<Link>> Downloads()
@@ -490,7 +490,7 @@ public static class Gh
 
     // ---------------- Veröffentlichen auf anderen Seiten ----------------
     /// <summary>Anfrage an eine fremde Seite (Codeberg, GitLab, Mastodon, dev.to) – nie mit dem GitHub-Token</summary>
-    static async Task<R> Ext(string method, string url, Dictionary<string, string> headers, JsonNode? body)
+    internal static async Task<R> Ext(string method, string url, Dictionary<string, string> headers, JsonNode? body)
     {
         using var req = new HttpRequestMessage(new HttpMethod(method), url);
         req.Headers.Accept.ParseAdd("application/json");

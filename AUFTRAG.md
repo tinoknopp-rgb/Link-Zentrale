@@ -46,6 +46,7 @@ LZ-AUFTRAG
 | `version_loeschen` | `repo`, `tag` | Version löschen (8) |
 | `text` | `titel`, `text`, `url` | Ein Text zum Kopieren + Seite öffnen |
 | `workflow` | `repo`, `datei` (z. B. `winget.yml`) | Genau diesen Workflow starten (z. B. winget-Anmeldung) |
+| `laden` | `repo` (eigenes), `pfad` (z. B. `auftraege/tag2.txt`) | **Großer Auftrag als Datei:** Claude legt die Datei per `dateien` ins Repo, du kopierst nur diese eine Zeile. Die App lädt die Schritte nach und zeigt sie vorher an (nur eigene Repos, eine Ebene tief) |
 
 ### 📣 Veröffentlichen auf anderen Seiten
 | aktion | Felder | Wirkung |
@@ -81,3 +82,10 @@ Beim Erstellen einer App gibt Claude **sofort** einen LZ-AUFTRAG mit, der alles 
 4. `dateien` ins Update-Repo: `README.md`, `link-zentrale.json` (Beschreibung, Tester-Text, Links)
 5. `build`
 In der App selbst immer eingebaut: **Update-Funktion** (prüft `<App>-Updates/releases/latest`), **Bewertung** und **Fehlerbericht** (als Issues `[⭐ Bewertung ★★★★☆] …` / `[🐞 Fehler] …` im Update-Repo).
+
+## 🛠 Weitere Helfer in der App (Werkzeuge)
+- **🆕 Neue App:** Name + Typ (Android/Windows) → die App erzeugt selbst den LZ-AUFTRAG aus `vorlagen/<typ>/` (Platzhalter `{{APP}}`, `{{PAKET}}`, `{{PAKETPFAD}}`, `{{KONTO}}`, `{{BESCHREIBUNG}}`; Paket `io.github.<konto>.<app>`). Claude schickt danach nur noch den eigentlichen App-Code (`dateien`). Die Vorlagen werden bei jedem Link-Zentrale-Build mitgebaut (Job `vorlagen`).
+- **🩺 Projekt-Check:** prüft alle Projekte (Update-Repo öffentlich, Release mit Datei, Workflow, letzter Build, Secrets, link-zentrale.json). „📋 Reparatur bei Claude anfragen“ kopiert eine fertige Bitte – Claude antwortet mit einem LZ-AUFTRAG, der genau die fehlenden Teile ergänzt.
+- **🔍 Build-Fehler:** zeigt die wichtigen Zeilen aus dem Protokoll; „📋 An Claude schicken“ → Claude repariert per LZ-AUFTRAG.
+- **▶ Ab Schritt X weiter:** nach einem Fehler geht es dort weiter. Bei einer GitHub-Sperre wartet die App selbst (3 × 5 Min.).
+- **📣 Veröffentlichen-Liste:** Veröffentlichen-Schritte landen automatisch dort (Feld `app` im Schritt, sonst der Teil des Auftrag-Titels vor „:“ – Titel also „<App>: …“). Mit Link zum Beitrag meldet die App neue Kommentare (Reddit, Hacker News, GitHub, Codeberg, GitLab).

@@ -106,7 +106,7 @@ public class MainForm : Form
         btnReviews.Click += (_, _) => PickReviews();
         RenderLinks();
         var timer = new System.Windows.Forms.Timer { Interval = 15 * 60_000 };
-        timer.Tick += async (_, _) => await CheckUpdate();
+        timer.Tick += async (_, _) => { await CheckUpdate(); await KommentareCheck(false); };
         timer.Start();
         Activated += async (_, _) => { if (update == null) await CheckUpdate(); };
         Load += async (_, _) =>
@@ -376,6 +376,9 @@ public class MainForm : Form
     {
         var s = Stack();
         s.Controls.Add(BuildAuftrag());
+        s.Controls.Add(BuildNeueApp());
+        s.Controls.Add(BuildCheck());
+        s.Controls.Add(BuildListe());
 
         // 1 — Token
         var c1 = Card("1 🔑 Token");
@@ -573,6 +576,148 @@ public class MainForm : Form
         return s;
     }
 
+    // ---------- 2) Neue App · 1) Projekt-Check · 5) Veröffentlichen-Liste · 6) Build-Fehler ----------
+    Action<string>? setAuftrag;
+    readonly FlowLayoutPanel checkPanel = Stack(), listePanel = Stack();
+
+    Control BuildNeueApp()
+    {
+        var c = Card("🆕 Neue App");
+        c.Controls.Add(Lbl("Legt Quell-Repo + öffentliches Update-Repo an, mit Build, Update-Funktion, Bewertung und Fehlerbericht. Danach schickt Claude nur noch den eigentlichen App-Code.", 9, false, SOFT));
+        var tbN = Txt("Name (z. B. Wetter, ohne Leerzeichen)"); var tbD = Txt("Kurzbeschreibung");
+        var rbA = new RadioButton { Text = "📱 Android", Checked = true, AutoSize = true, ForeColor = Color.White };
+        var rbW = new RadioButton { Text = "💻 Windows", AutoSize = true, ForeColor = Color.White };
+        var chkPub = new CheckBox { Text = Tr.T("🌍 Code öffentlich (Update-Repo ist immer öffentlich)"), AutoSize = true, ForeColor = Color.White, Margin = new Padding(3, 6, 3, 6) };
+        c.Controls.AddRange(new Control[] { tbN, tbD, Row(rbA, rbW), chkPub });
+        c.Controls.Add(Wide("🧩 Auftrag erzeugen", async () =>
+        {
+            var n = tbN.Text.Trim().Replace(' ', '-');
+            if (!Pflege.GueltigerName(n)) { SetStatus("❌ Name: nur Buchstaben, Ziffern, „-“, mit Buchstabe am Anfang", true); return; }
+            await Run("Vorlage laden", async () =>
+            {
+                var typ = rbW.Checked ? "windows" : "android";
+                setAuftrag?.Invoke(Pflege.NeueApp(Gh.USER, n, typ, chkPub.Checked, tbD.Text.Trim(), await PflegeApi.Vorlage(typ)));
+                return $"🧩 Auftrag „{n}“ steht oben unter 📥 – dort ▶ Ausführen";
+            });
+        }));
+        return c;
+    }
+
+    Control BuildCheck()
+    {
+        var c = Card("🩺 Projekt-Check");
+        c.Controls.Add(Lbl("Prüft jedes Projekt: Update-Repo, Version, Build, Secrets, link-zentrale.json. Was fehlt, schickst du mit einem Klick an Claude.", 9, false, SOFT));
+        c.Controls.Add(Wide("🩺 Alle Projekte prüfen", async () =>
+        {
+            if (Gh.Token == "") { SetStatus("❌ Zuerst Token eintragen (Maske 1)", true); return; }
+            checkPanel.Controls.Clear(); UseWaitCursor = true;
+            try
+            {
+                var namen = Pflege.Projekte((await Gh.Repos()).Select(r => r.Name));
+                var res = new List<Ergebnis>();
+                for (int i = 0; i < namen.Count; i++)
+                {
+                    SetStatus($"⏳ Prüfe {i + 1}/{namen.Count} {namen[i]} …");
+                    try { res.Add(await PflegeApi.Check(Gh.USER, namen[i])); }
+                    catch (Exception e) { res.Add(new Ergebnis(namen[i], new() { new Punkt("Prüfen fehlgeschlagen", false, e.Message) }, null)); }
+                }
+                foreach (var e in res.OrderBy(x => x.Ampel switch { "❌" => 0, "⚠️" => 1, _ => 2 }))
+                {
+                    var box = Stack();
+                    box.Controls.Add(Lbl($"{e.Ampel}  {e.Projekt}", 11, true));
+                    foreach (var p in e.Punkte.Where(p => !p.Ok))
+                        box.Controls.Add(Lbl((p.Pflicht ? "❌ " : "⚠️ ") + p.Name + (p.Hinweis != "" ? " – " + p.Hinweis : ""), 9));
+                    var row = Row();
+                    if (e.Ampel != "✅") row.Controls.Add(Btn("📋 Reparatur bei Claude anfragen", () => Copy(Pflege.ReparaturText(Gh.USER, e.Projekt, e.Punkte)), PINK));
+                    if (e.RunId is long id) row.Controls.Add(Btn("🔍 Build-Fehler", async () => await ZeigeFehler($"{Gh.USER}/{e.Projekt}", id, $"Lauf {id}"), BLUE));
+                    if (row.Controls.Count > 0) box.Controls.Add(row);
+                    checkPanel.Controls.Add(box);
+                }
+                var bad = res.Count(x => x.Ampel == "❌");
+                SetStatus(bad == 0 ? $"✅ Alle {res.Count} Projekte vollständig" : $"🩺 {bad} von {res.Count} Projekten brauchen Reparatur");
+            }
+            catch (Exception e) { SetStatus("❌ " + e.Message, true); }
+            finally { UseWaitCursor = false; }
+        }));
+        c.Controls.Add(checkPanel);
+        return c;
+    }
+
+    /// <summary>6) Fehlerzeilen eines Builds anzeigen, mit „An Claude schicken“</summary>
+    async Task ZeigeFehler(string full, long runId, string lauf)
+    {
+        List<string> z;
+        UseWaitCursor = true;
+        try { z = await PflegeApi.Fehler(full, runId); } catch (Exception e) { z = new() { "❌ " + e.Message }; }
+        finally { UseWaitCursor = false; }
+        var text = Pflege.FehlerText(full, lauf, z);
+        using var f = new Form { Text = "🔍 Build-Fehler: " + full, ClientSize = new Size(760, 480), StartPosition = FormStartPosition.CenterParent, BackColor = BG };
+        var tbx = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill, Font = new Font("Consolas", 9), Text = string.Join("\r\n", z), BackColor = INPUT, ForeColor = Color.White };
+        var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, BackColor = BG };
+        bar.Controls.Add(Btn("📋 An Claude schicken", () => Copy(text), PINK));
+        bar.Controls.Add(Btn("Schließen", () => f.Close(), SOFT));
+        f.Controls.Add(tbx); f.Controls.Add(bar);
+        f.ShowDialog(this);
+    }
+
+    Control BuildListe()
+    {
+        var c = Card("📣 Veröffentlichen-Liste");
+        c.Controls.Add(Lbl("Füllt sich automatisch aus Aufträgen. ⏳ = noch selbst abschicken (Formular), danach ✔ klicken und Link zum Beitrag eintragen – dann meldet die App neue Kommentare.", 9, false, SOFT));
+        c.Controls.Add(Row(
+            Btn("💬 Kommentare prüfen", async () => await KommentareCheck(true)),
+            Btn("↻", RenderListe, SOFT)));
+        c.Controls.Add(listePanel);
+        RenderListe();
+        return c;
+    }
+
+    void RenderListe()
+    {
+        listePanel.SuspendLayout(); listePanel.Controls.Clear();
+        var l = Liste.Alle();
+        if (l.Count == 0) listePanel.Controls.Add(Lbl("Noch leer – kommt mit dem ersten Veröffentlichen-Auftrag.", 9, false, SOFT));
+        foreach (var g in l.GroupBy(e => e.App))
+        {
+            listePanel.Controls.Add(Lbl($"📦 {g.Key}  ({g.Count(e => e.Status == "ok")}/{g.Count()} erledigt)", 11, true));
+            foreach (var e in g.OrderBy(e => e.Datum))
+            {
+                var row = Row(Lbl((e.Status == "ok" ? "✅ " : "⏳ ") + e.Ziel + $"  ·  {e.Datum}" + (e.Kommentare >= 0 ? $"  ·  💬 {e.Kommentare}" : ""), 10));
+                row.Controls[0].MaximumSize = new Size(W - 220, 0);
+                if (e.Link != "") row.Controls.Add(Btn("↗", () => Open(e.Link), SOFT, 44));
+                row.Controls.Add(Btn(e.Status == "ok" ? "↺" : "✔", async () =>
+                {
+                    var neu = e with { Status = e.Status == "ok" ? "offen" : "ok" };
+                    if (neu.Status == "ok")
+                    {
+                        var u = Prompt("✔ " + e.Ziel + " erledigt", "Link zu deinem Beitrag (Reddit, Hacker News, GitHub …) – dann meldet die App neue Kommentare. Leer lassen geht auch:");
+                        if (!string.IsNullOrWhiteSpace(u) && u.StartsWith("http")) { int n; try { n = await PflegeApi.Kommentare(u); } catch { n = -1; } neu = neu with { Link = u, Kommentare = n }; }
+                    }
+                    Liste.Merken(neu); RenderListe();
+                }, GREEN, 44));
+                row.Controls.Add(Btn("🗑", () => { Liste.Speichern(Liste.Alle().Where(x => x.Key != e.Key).ToList()); RenderListe(); }, PINK, 44));
+                listePanel.Controls.Add(row);
+            }
+        }
+        listePanel.ResumeLayout();
+    }
+
+    async Task KommentareCheck(bool manual)
+    {
+        if (Liste.Alle().All(e => e.Link == "")) { if (manual) SetStatus("💬 Noch keine Beiträge mit Link in der Liste"); return; }
+        try
+        {
+            var neu = await Liste.NeueKommentare();
+            RenderListe();
+            if (neu.Count > 0) { SetStatus("💬 Neue Kommentare: " + string.Join(", ", neu.Select(x => $"{x.E.App} · {x.E.Ziel} (+{x.Neu})"))); FlashWindow(); }
+            else if (manual) SetStatus("💬 Keine neuen Kommentare");
+        }
+        catch (Exception e) { if (manual) SetStatus("❌ " + e.Message, true); }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool FlashWindow(IntPtr h, bool invert);
+    void FlashWindow() { try { if (!Focused) FlashWindow(Handle, true); } catch { } }
+
     // ---------- Auftrag von Claude: EIN Code-Block → alles automatisch in die richtigen Masken ----------
     readonly FlowLayoutPanel auftragPanel = Stack();
 
@@ -587,24 +732,35 @@ public class MainForm : Form
         };
         Plan? plan = null;
         var btnVault = Btn($"🔐 Tresor leeren ({Store.VaultCount})", () => { }, PINK);
-        void Check()
+        int? weiterAb = null;   // 3) Fortsetzen ab Schritt (0-basiert)
+        var btnWeiter = Btn("▶ Weiter", () => { }, PINK); btnWeiter.Visible = false;
+        async void Check()
         {
-            auftragPanel.Controls.Clear(); plan = null;
+            auftragPanel.Controls.Clear(); plan = null; weiterAb = null; btnWeiter.Visible = false;
             if (tb.Text.Trim() == "") return;
             try
             {
-                plan = Auftrag.Parse(tb.Text, Gh.USER);
+                var p0 = Auftrag.Parse(tb.Text, Gh.USER);
+                if (p0.Schritte.Any(x => x.Aktion == "laden"))   // 4) große Aufträge: Datei aus dem eigenen Repo nachladen
+                {
+                    SetStatus("⏳ Lade Auftrag-Datei …");
+                    p0 = await Auftrag.Expand(p0, Gh.USER, (r, f) => PflegeApi.Datei(r, f));
+                }
+                plan = p0;
                 auftragPanel.Controls.Add(Lbl($"„{plan.Titel}“ – {plan.Schritte.Count} Schritte:", 10, true));
                 for (int i = 0; i < plan.Schritte.Count; i++) auftragPanel.Controls.Add(Lbl($"{i + 1}. {Auftrag.Describe(plan.Schritte[i])}", 9));
                 SetStatus("✅ Auftrag erkannt – jetzt ▶ Ausführen");
             }
             catch (Exception e) { auftragPanel.Controls.Add(Lbl("❌ " + e.Message, 10, false, PINK)); }
         }
-        async Task Go()
+        setAuftrag = t => tb.Text = t;   // 2) „🆕 Neue App“ schickt seinen fertigen Auftrag hierher
+        async Task Go(int ab = 0)
         {
             if (plan == null) Check();
             if (plan == null) return;
-            var p = plan;
+            var voll = plan;
+            var p = Auftrag.Ab(voll, ab);
+            btnWeiter.Visible = false;
             if (Gh.Token == "") { SetStatus("❌ Zuerst Token eintragen (Maske 1)", true); return; }
             var warn = Auftrag.Warnings(p);
             if (warn.Count > 0 && !Ask("Diese Schritte lassen sich nicht einfach rückgängig machen:\n" + string.Join("\n", warn.Select(w => "• " + w)) + "\n\nWirklich ausführen?")) return;
@@ -620,14 +776,34 @@ public class MainForm : Form
             var ok = true;
             for (int i = 0; i < p.Schritte.Count && ok; i++)
             {
-                var st = p.Schritte[i]; var nr = $"{i + 1}/{p.Schritte.Count}";
+                var st = p.Schritte[i]; var nr = $"{ab + i + 1}/{voll.Schritte.Count}";
                 SetStatus($"⏳ {nr} {Auftrag.Describe(st)}");
                 if (i > 0 && st.Aktion == "repo") await Task.Delay(3000);   // GitHub sperrt bei vielen neuen Repos in kurzer Zeit
-                try { auftragPanel.Controls.Add(Lbl($"{nr} {await Step(st)}", 9)); }
-                catch (Exception e) { auftragPanel.Controls.Add(Lbl($"❌ {nr} {Auftrag.Describe(st)}: {e.Message}", 9, false, PINK)); ok = false; }
+                for (int versuch = 0; ; versuch++)
+                {
+                    try
+                    {
+                        var res = await Step(st);
+                        auftragPanel.Controls.Add(Lbl($"{nr} {res}", 9));
+                        if (Pflege.EintragFuer(st, voll.Titel, res, DateTime.Now.ToString("yyyy-MM-dd")) is Eintrag ein) Liste.Merken(ein);   // 5) Veröffentlichen-Liste
+                        break;
+                    }
+                    catch (Exception e) when (Pflege.IstSperre(e.Message) && versuch < 3)
+                    {
+                        auftragPanel.Controls.Add(Lbl($"⏳ {nr} GitHub-Sperre – warte 5 Min. und versuche es nochmal ({versuch + 1}/3) …", 9, false, SOFT));
+                        await Task.Delay(TimeSpan.FromMinutes(5));
+                    }
+                    catch (Exception e)
+                    {
+                        auftragPanel.Controls.Add(Lbl($"❌ {nr} {Auftrag.Describe(st)}: {e.Message}", 9, false, PINK)); ok = false;
+                        weiterAb = ab + i; btnWeiter.Text = Tr.T($"▶ Ab Schritt {ab + i + 1} weiter"); btnWeiter.Visible = true;
+                        break;
+                    }
+                }
             }
             UseWaitCursor = false;
             SetStatus(ok ? $"✅ Auftrag „{p.Titel}“ erledigt" : "❌ Auftrag abgebrochen – siehe Liste", !ok);
+            RenderListe();
             if (ok) await LoadRepos();
         }
         async Task<string> Step(Schritt st)
@@ -716,8 +892,10 @@ public class MainForm : Form
                 catch (Exception ex) { SetStatus("❌ Datei konnte nicht gelesen werden: " + ex.Message, true); }
             }, PINK),
             Btn("▶ Ausführen", async () => await Go())));
+        btnWeiter.Click += async (_, _) => { if (weiterAb is int w) await Go(w); };
         c.Controls.Add(tb);
         c.Controls.Add(auftragPanel);
+        c.Controls.Add(btnWeiter);
         c.Controls.Add(Row(
             Btn("📋 Satz für Claude", () => Copy(AuftragVorlage()), SOFT),
             btnVault));
@@ -802,6 +980,7 @@ public class MainForm : Form
             {
                 var row = Row(Lbl($"{x.Status} {x.Title}", 10));
                 row.Controls[0].MaximumSize = new Size(W - 170, 0);
+                if (x.Status == "❌") row.Controls.Add(Btn("🔍", async () => await ZeigeFehler(r.Full, x.Id, x.Title), BLUE, 44));   // 6) Build-Fehler lesen
                 if (x.Status == "⏳") row.Controls.Add(Btn("⏹", async () => { await Run("Abbrechen", () => Gh.Cancel(r, x)); await LoadRuns(); }, PINK, 44));
                 else row.Controls.Add(Btn("🔁", async () => { await Run("Wiederholen", () => Gh.Rerun(r, x)); await LoadRuns(); }, BLUE, 44));
                 row.Controls.Add(Btn("↗", () => Open(x.Url), SOFT, 44));

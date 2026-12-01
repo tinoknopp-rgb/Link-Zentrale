@@ -24,12 +24,23 @@ private val A_PINK = Color(0xFFFF5C8A)
 object AuftragRun {
     class Hinweis(val titel: String, val text: String, val url: String, val felder: List<Pair<String, String>> = emptyList())
 
-    fun run(p: Auftrag.Plan, token: String, vault: (String) -> String, log: (String) -> Unit, hint: (Hinweis) -> Unit): Boolean {
+    /**
+     * Führt alle Schritte aus. start = Nummer des ersten Schritts (beim Fortsetzen), fertig = nach jedem erfolgreichen Schritt.
+     * Bei einer GitHub-Sperre wartet die App selbst (3 × 5 Min.), solange sie offen ist.
+     */
+    fun run(p: Auftrag.Plan, token: String, vault: (String) -> String, log: (String) -> Unit, hint: (Hinweis) -> Unit,
+            start: Int = 0, gesamt: Int = p.schritte.size, fertig: (Auftrag.Schritt, String) -> Unit = { _, _ -> }): Boolean {
         p.schritte.forEachIndexed { i, s ->
-            val nr = "${i + 1}/${p.schritte.size}"
+            val nr = "${start + i + 1}/$gesamt"
             if (i > 0 && s.aktion == "repo") Thread.sleep(3000)   // GitHub sperrt bei vielen neuen Repos in kurzer Zeit
-            try { log("$nr ${step(s, token, vault, hint)}") }
-            catch (e: Exception) { log("❌ $nr ${Auftrag.describe(s)}: ${e.message}"); return false }
+            var versuch = 0
+            while (true) {
+                try { val r = step(s, token, vault, hint); log("$nr $r"); fertig(s, r); break }
+                catch (e: Exception) {
+                    if (Pflege.istSperre(e.message) && versuch < 3) { versuch++; log("⏳ $nr GitHub-Sperre – warte 5 Min. und versuche es nochmal ($versuch/3) …"); Thread.sleep(5 * 60_000L); continue }
+                    log("❌ $nr ${Auftrag.describe(s)}: ${e.message}"); return false
+                }
+            }
         }
         return true
     }
@@ -93,18 +104,32 @@ fun AuftragSection(status: (String) -> Unit) {
     var vaultCount by remember { mutableStateOf(Sec.vaultNames(ctx).size) }
     var vaultMsg by remember { mutableStateOf("") }
 
+    var weiterAb by remember { mutableStateOf<Int?>(null) }   // 3) Fortsetzen ab Schritt (0-basiert)
+
+    fun ready(p: Auftrag.Plan) { plan = p; err = ""; weiterAb = null; Auftrag.needs(p).filter { Sec.vault(ctx, it).isBlank() }.forEach { missing[it] = "" } }
+
     fun check(t: String) {
-        raw = t; log.clear(); hints.clear(); missing.clear()
+        raw = t; log.clear(); hints.clear(); missing.clear(); weiterAb = null
         if (t.isBlank()) { plan = null; err = ""; return }
         try {
-            val p = Auftrag.parse(t, USER)
-            plan = p; err = ""
-            Auftrag.needs(p).filter { Sec.vault(ctx, it).isBlank() }.forEach { missing[it] = "" }
+            val p0 = Auftrag.parse(t, USER)
+            if (p0.schritte.none { it.aktion == "laden" }) ready(p0)
+            else {   // 4) große Aufträge: Datei aus dem eigenen Repo nachladen
+                plan = null; err = "⏳ Lade Auftrag-Datei …"
+                scope.launch {
+                    try { Api.token = Sec.token(ctx); ready(withContext(Dispatchers.IO) { Auftrag.expand(p0, USER) { r, f -> PflegeApi.datei(r, f) } }) }
+                    catch (e: Exception) { plan = null; err = "❌ ${e.message}" }
+                }
+            }
         } catch (e: Exception) { plan = null; err = "❌ ${e.message}" }
     }
 
-    fun go() {
-        val p = plan ?: return
+    // 2) „🆕 Neue App“ schickt seinen fertigen Auftrag hierher
+    LaunchedEffect(AuftragBus.text) { AuftragBus.text?.let { check(it); AuftragBus.text = null } }
+
+    fun go(ab: Int = 0) {
+        val voll = plan ?: return
+        val p = Auftrag.ab(voll, ab)
         val token = Sec.token(ctx)
         if (token.isBlank()) { err = "❌ Zuerst Token eintragen (Maske 1)"; return }
         if (missing.any { it.value.isBlank() }) { err = "❌ Bitte alle Werte unten eintragen"; return }
@@ -115,9 +140,14 @@ fun AuftragSection(status: (String) -> Unit) {
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 Api.token = token
-                AuftragRun.run(p, token, { Sec.vault(ctx, it) }, { l -> scope.launch { log.add(l) } }, { h -> scope.launch { hints.add(h) } })
+                AuftragRun.run(p, token, { Sec.vault(ctx, it) }, { l -> scope.launch { log.add(l) } }, { h -> scope.launch { hints.add(h) } },
+                    start = ab, gesamt = voll.schritte.size) { s, r ->
+                    // 5) Veröffentlichen-Schritte in die Liste
+                    Pflege.eintragFuer(s, voll.titel, r, heute())?.let { Liste.merken(ctx, it) }
+                }
             }
             busy = false
+            weiterAb = if (ok) null else Pflege.fehlerSchritt(log)
             status(if (ok) "✅ Auftrag „${p.titel}“ erledigt" else "❌ Auftrag abgebrochen – siehe Liste")
         }
     }
@@ -151,6 +181,7 @@ fun AuftragSection(status: (String) -> Unit) {
             Btn(if (busy) "⏳ Läuft …" else "▶ Ausführen") { if (!busy) { if (Auftrag.warnings(p).isNotEmpty()) ask = true else go() } }
         }
         log.forEach { Text(it, color = if (it.startsWith("❌")) A_PINK else Color.White, fontSize = 13.sp) }
+        weiterAb?.let { i -> if (!busy && plan != null) Btn("▶ Ab Schritt ${i + 1} weiter", A_PINK) { go(i) } }
         hints.forEach { h ->
             Column(Modifier.padding(vertical = 4.dp)) {
                 Text(h.titel, color = Color.White, fontWeight = FontWeight.SemiBold)

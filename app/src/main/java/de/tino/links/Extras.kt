@@ -174,6 +174,13 @@ class WatchWorker(c: Context, p: WorkerParameters) : CoroutineWorker(c, p) {
                 sp.edit().putLong("buildfail_${i.project}", i.buildId).apply()
             }
         }
+        // neue Kommentare auf veröffentlichten Beiträgen (Reddit, Hacker News, GitHub …)
+        try {
+            Api.token = Sec.token(c)
+            Liste.neueKommentare(c).forEach { (e, n) ->
+                Notify.show(c, ("k" + e.key).hashCode(), "💬 ${e.app}: $n neue Kommentare", e.ziel + " – " + tr("schnell antworten hilft!"), null)
+            }
+        } catch (_: Exception) { }
         // neue Version der Link-Zentrale → Hinweis, Antippen öffnet die App mit „Jetzt aktualisieren“
         try {
             Gh.selfUpdate(versionCode(c))?.let { u ->

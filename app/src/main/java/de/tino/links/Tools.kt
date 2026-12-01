@@ -444,6 +444,9 @@ fun ToolsScreen(onBack: () -> Unit) {
 
         // Auftrag von Claude: ein Code-Block → alles automatisch in die richtigen Masken
         AuftragSection { status = it; if (it.startsWith("✅ Auftrag")) loadRepos() }
+        NeueAppSection { status = it }
+        ProjektCheckSection { status = it }
+        VeroeffentlichenSection { status = it }
 
         // 1 — Token
         Section("1 🔑 Token") {
@@ -574,6 +577,8 @@ fun ToolsScreen(onBack: () -> Unit) {
         // 7 — Builds
         Section("7 🚀 Builds") {
             var runs by remember(repo) { mutableStateOf<List<Api.Run>>(emptyList()) }
+            var fehler by remember { mutableStateOf<Triple<String, List<String>, String>?>(null) }
+            fehler?.let { (t, z, txt) -> FehlerDialog(t, z, txt) { fehler = null } }
             Text("Repo: ${repo?.name ?: "– erst in Maske 2 wählen –"}", color = SOFT, fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Btn("🚀 Neu bauen", modifier = Modifier.weight(1f)) { val r = repo; if (r != null) run("Build starten") { Api.build(r) } }
@@ -582,6 +587,14 @@ fun ToolsScreen(onBack: () -> Unit) {
             runs.forEach { b ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("${b.status} ${b.title}", color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    // 6) Build-Fehler direkt lesen
+                    if (b.status == "❌") TextButton(onClick = {
+                        val r = repo
+                        if (r != null) scope.launch {
+                            val z = withContext(Dispatchers.IO) { try { PflegeApi.fehler(r.full, b.id) } catch (e: Exception) { listOf("❌ ${e.message}") } }
+                            fehler = Triple("🔍 ${r.name} ${b.title}", z, Pflege.fehlerText(r.full, b.title, z))
+                        }
+                    }) { Text("🔍") }
                     if (b.status == "⏳") TextButton(onClick = { val r = repo; if (r != null) run("Abbrechen") { Api.cancel(r, b) } }) { Text("⏹") }
                     else TextButton(onClick = { val r = repo; if (r != null) run("Wiederholen") { Api.rerun(r, b) } }) { Text("🔁") }
                     TextButton(onClick = { open(ctx, b.url) }) { Text("↗") }
