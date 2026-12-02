@@ -93,7 +93,15 @@ public static class PflegeApi
         {
             var sec = Gh.J(secR)["secrets"]!.AsArray().Select(x => x!["name"]!.ToString()).ToHashSet();
             pk.Add(new Punkt("Secret UPDATE_TOKEN", sec.Contains("UPDATE_TOKEN"), "sonst wird nichts veröffentlicht"));
-            if (android)
+            var festerSchluessel = pfade.Any(x => x.EndsWith(".jks") || x.EndsWith(".keystore"));
+            if (android && festerSchluessel)
+            {
+                // Fester Schlüssel im Repo (z. B. WunschFinder): Updates gehen drüber – nur nie öffentlich machen
+                var pr = await Gh.Call("GET", $"/repos/{p}");
+                var pub = Ok(pr) && Gh.J(pr)["private"]?.GetValue<bool>() == false;
+                pk.Add(new Punkt("Fester Signatur-Schlüssel im Repo – Code nicht öffentlich machen", !pub, "Schlüssel ist für alle sichtbar → auf KEYSTORE-Secrets umstellen", pub));
+            }
+            else if (android)
             {
                 pk.Add(new Punkt("Secret KEYSTORE_B64", sec.Contains("KEYSTORE_B64"), "sonst lassen sich Updates nicht drüber installieren"));
                 pk.Add(new Punkt("Secret KEYSTORE_PASS", sec.Contains("KEYSTORE_PASS")));

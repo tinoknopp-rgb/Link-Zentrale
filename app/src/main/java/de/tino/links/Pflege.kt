@@ -100,7 +100,12 @@ object PflegeApi {
         if (sec == null) pk += Pflege.Punkt("Secrets lesbar", false, "Token braucht Recht „repo“")
         else {
             pk += Pflege.Punkt("Secret UPDATE_TOKEN", "UPDATE_TOKEN" in sec, "sonst wird nichts veröffentlicht")
-            if (android) {
+            val festerSchluessel = pfade.any { it.endsWith(".jks") || it.endsWith(".keystore") }
+            if (android && festerSchluessel) {
+                // Fester Schlüssel im Repo (z. B. WunschFinder): Updates gehen drüber – nur nie öffentlich machen
+                val pub = Api.call("GET", "/repos/$p").let { ok(it) && !JSONObject(it.body).optBoolean("private") }
+                pk += Pflege.Punkt("Fester Signatur-Schlüssel im Repo – Code nicht öffentlich machen", !pub, "Schlüssel ist für alle sichtbar → auf KEYSTORE-Secrets umstellen", pflicht = pub)
+            } else if (android) {
                 pk += Pflege.Punkt("Secret KEYSTORE_B64", "KEYSTORE_B64" in sec, "sonst lassen sich Updates nicht drüber installieren")
                 pk += Pflege.Punkt("Secret KEYSTORE_PASS", "KEYSTORE_PASS" in sec)
             }
