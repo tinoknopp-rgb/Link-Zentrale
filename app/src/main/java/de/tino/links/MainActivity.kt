@@ -318,14 +318,14 @@ fun Screen() {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Link-Zentrale", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold)
                         val total = infos.values.sumOf { it.unread }
-                        if (total > 0) Badge(containerColor = Color(0xFFFF5C8A), modifier = Modifier.padding(start = 8.dp)) { Text("$total neu", color = Color.White) }
+                        if (total > 0) Badge(containerColor = Lz.accent, modifier = Modifier.padding(start = 8.dp)) { Text("$total neu", color = Lz.onAccent) }
                     }
                     Text("Version 1.${versionCode(ctx)} • $status", color = Color(0xFFA9C3E0), fontSize = 13.sp)
                 }
                 TextButton(onClick = { L.set(ctx, !L.en) }, contentPadding = PaddingValues(4.dp)) { androidx.compose.material3.Text(if (L.en) "🇬🇧" else "🇩🇪", fontSize = 22.sp) }
-                if (UPDATE_REPO.isNotBlank()) TextButton(onClick = { open(ctx, "https://github.com/$UPDATE_REPO#readme") }, contentPadding = PaddingValues(4.dp)) { Text("❓", fontSize = 22.sp) }
-                TextButton(onClick = { feedback = true }, contentPadding = PaddingValues(4.dp)) { Text("⭐", fontSize = 22.sp) }
-                TextButton(onClick = { refresh() }) { Text("↻", fontSize = 26.sp, color = Color(0xFF8FD3FF)) }
+                if (UPDATE_REPO.isNotBlank()) TextButton(onClick = { open(ctx, "https://github.com/$UPDATE_REPO#readme") }, contentPadding = PaddingValues(4.dp), modifier = Modifier.a11y("Anleitung")) { Sym("❓", fontSize = 22.sp) }
+                TextButton(onClick = { feedback = true }, contentPadding = PaddingValues(4.dp), modifier = Modifier.a11y("Feedback geben")) { Sym("⭐", fontSize = 22.sp) }
+                TextButton(onClick = { refresh() }, modifier = Modifier.a11y("Neu laden")) { Sym("↻", fontSize = 26.sp, color = Color(0xFF8FD3FF)) }
             }
             Text("GitHub", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 18.dp, bottom = 8.dp))
             githubLinks().chunked(2).forEach { row ->
@@ -341,7 +341,7 @@ fun Screen() {
             val totalNew = infos.values.sumOf { it.unread }
             Button(
                 onClick = { pick = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(bottom = 8.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = if (totalNew > 0) Color(0xFFFF5C8A) else Color(0xFF1B4A80), contentColor = Color.White)
+                colors = ButtonDefaults.buttonColors(containerColor = if (totalNew > 0) Lz.accent else Lz.cardHigh, contentColor = if (totalNew > 0) Lz.onAccent else Lz.text)
             ) { Text(if (totalNew > 0) "💬 Bewertungen – $totalNew neu" else "💬 Bewertungen lesen & beantworten", fontWeight = FontWeight.Bold) }
             Button(
                 onClick = { tools = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
@@ -351,7 +351,7 @@ fun Screen() {
             Button(
                 onClick = { copy(ctx, (links + own).filter { !it.isMeta }.joinToString("\n\n") { it.name.substringAfter(' ') + ":\n" + it.url }) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF5C8A), contentColor = Color.White)
+                colors = ButtonDefaults.buttonColors(containerColor = Lz.accent, contentColor = Lz.onAccent)
             ) { Text("📋 Alle Links auf einmal kopieren", fontWeight = FontWeight.Bold) }
         }
         val groups = (links + own).groupBy { if (it.own) "Eigene Links" else it.project.ifBlank { "Sonstiges" } }
@@ -365,7 +365,7 @@ fun Screen() {
                             Text("📦 $proj", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                             if (repoP != null && proj != "Eigene Links") BadgedBox(badge = {
                                 val n = inf?.unread ?: 0
-                                if (n > 0) Badge(containerColor = Color(0xFFFF5C8A)) { Text("$n", color = Color.White) }
+                                if (n > 0) Badge(containerColor = Lz.accent) { Text("$n", color = Lz.onAccent) }
                             }) {
                                 OutlinedButton(onClick = { reviews = proj to repoP }) { Text("💬 Bewertungen", color = Color.White) }
                             }
@@ -418,7 +418,7 @@ fun Screen() {
                         val n = infos[p]?.unread ?: 0
                         OutlinedButton(onClick = { pick = false; reviews = p to r }, modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
                             Text("📦 $p", modifier = Modifier.weight(1f))
-                            if (n > 0) Badge(containerColor = Color(0xFFFF5C8A)) { Text("$n neu", color = Color.White) }
+                            if (n > 0) Badge(containerColor = Lz.accent) { Text("$n neu", color = Lz.onAccent) }
                         }
                     }
                 }

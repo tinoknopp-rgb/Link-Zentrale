@@ -106,12 +106,12 @@ fun ReviewsScreen(project: String, repo: String, onBack: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize().systemBarsPadding(), contentPadding = PaddingValues(16.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onBack) { Text("←", fontSize = 26.sp, color = BLUE) }
+                TextButton(onClick = onBack, modifier = Modifier.a11y("Zurück")) { Sym("←", fontSize = 26.sp, color = BLUE) }
                 Column(Modifier.weight(1f)) {
                     Text("💬 $project", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                     Text(status, color = if (status.startsWith("❌")) PINK else SOFT, fontSize = 13.sp)
                 }
-                TextButton(onClick = { load() }) { Text("↻", fontSize = 24.sp, color = BLUE) }
+                TextButton(onClick = { load() }, modifier = Modifier.a11y("Neu laden")) { Sym("↻", fontSize = 24.sp, color = BLUE) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 8.dp)) {
                 listOf("alle", "neu", "offen", "⭐", "💡", "🐞").forEach { f -> FilterChip(filter == f, { filter = f }, label = { Text(f) }) }
@@ -156,7 +156,7 @@ fun IssueScreen(repo: String, issue: Rv.Issue, onBack: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize().systemBarsPadding().imePadding(), contentPadding = PaddingValues(16.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onBack) { Text("←", fontSize = 26.sp, color = BLUE) }
+                TextButton(onClick = onBack, modifier = Modifier.a11y("Zurück")) { Sym("←", fontSize = 26.sp, color = BLUE) }
                 Text("${kind(issue.title)} #${issue.number}", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             }
             Text(issue.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)

@@ -259,7 +259,7 @@ fun QrDialog(title: String, url: String, onClose: () -> Unit) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Image(bmp.asImageBitmap(), null, Modifier.size(260.dp))
                 Text("Zum Scannen mit der Handy-Kamera", fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
-                Text(url, fontSize = 11.sp, color = Color.Gray)
+                Text(url, fontSize = 12.sp, color = Lz.muted)
             }
         },
         confirmButton = { TextButton(onClick = { share(ctx, "$title: $url") }) { Text("Link teilen") } },

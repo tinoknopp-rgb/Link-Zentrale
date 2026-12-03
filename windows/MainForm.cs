@@ -136,18 +136,31 @@ public class MainForm : Form
         Font = new Font("Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular), Margin = new Padding(3, 4, 3, 2)
     };
 
+    /// <summary>Namen für reine Symbol-Knöpfe (Screenreader + Tooltip)</summary>
+    static readonly Dictionary<string, string> SymbolNamen = new()
+    {
+        ["📋"] = "Kopieren", ["↗"] = "Öffnen", ["📧"] = "Per E-Mail senden", ["🔁"] = "Build wiederholen", ["⏹"] = "Build abbrechen",
+        ["🔍"] = "Build-Fehler ansehen", ["🗑"] = "Löschen", ["↻"] = "Neu laden", ["✔"] = "Als erledigt markieren", ["↺"] = "Wieder öffnen"
+    };
+    static readonly ToolTip Tipp = new();
+
     internal static Button Btn(string t, Action a, Color? c = null, int w = 0)
     {
         var b = new Button
         {
-            Text = Tr.T(t), Height = 38, FlatStyle = FlatStyle.Flat, BackColor = c ?? BLUE, ForeColor = BG, Cursor = Cursors.Hand,
+            Text = Tr.T(t), Height = 38, FlatStyle = FlatStyle.Flat, BackColor = c ?? BLUE, ForeColor = Hell(c ?? BLUE) ? BG : Color.White, Cursor = Cursors.Hand,
             Font = new Font("Segoe UI", 10, FontStyle.Bold), Margin = new Padding(3), Padding = new Padding(8, 2, 8, 2)
         };
         b.FlatAppearance.BorderSize = 0;
         if (w > 0) b.Width = w; else { b.AutoSize = true; b.AutoSizeMode = AutoSizeMode.GrowAndShrink; b.MinimumSize = new Size(0, 38); }
         b.Click += (_, _) => a();
+        if (SymbolNamen.TryGetValue(t.Trim(), out var name)) { b.AccessibleName = Tr.T(name); Tipp.SetToolTip(b, Tr.T(name)); b.MinimumSize = new Size(44, 38); }
+        else b.AccessibleName = Tr.T(t);
         return b;
     }
+
+    /// <summary>Heller Hintergrund → dunkle Schrift, dunkler → weiße (Kontrast ≥ 4,5:1)</summary>
+    static bool Hell(Color c) => (0.2126 * c.R + 0.7152 * c.G + 0.0722 * c.B) / 255 > 0.45;
 
     internal static Button Wide(string t, Action a, Color? c = null) => Btn(t, a, c, W - 30);
 
@@ -573,7 +586,33 @@ public class MainForm : Form
             await Run("Repo löschen", () => Gh.DeleteRepo(r)); repo = null; await LoadRepos();
         }, PINK));
         s.Controls.Add(c8);
-        return s;
+        return Reiter(s);
+    }
+
+    /// <summary>Werkzeuge in 4 Bereiche statt einer langen Seite. Karten bleiben erhalten (laufende Aufträge, Eingaben), nur ausgeblendet.</summary>
+    Control Reiter(FlowLayoutPanel alle)
+    {
+        var karten = alle.Controls.Cast<Control>().ToList();
+        alle.Controls.Clear();
+        // Reihenfolge in BuildTools: Auftrag, Neue App, Check, Liste, Token, Konto, danach die Repo-Masken
+        var gruppen = new[] { (Name: "📥 Aufträge", Karten: karten.Take(2)), (Name: "🩺 Projekte", Karten: karten.Skip(2).Take(2)),
+                              (Name: "📁 Repo", Karten: karten.Skip(6)), (Name: "👤 Konto", Karten: karten.Skip(4).Take(2)) }
+            .Select(g => { var p = Stack(); p.Controls.AddRange(g.Karten.ToArray()); return (g.Name, Panel: p); }).ToList();
+        var leiste = Row(); var knoepfe = new List<Button>();
+        void Zeige(int i)
+        {
+            for (int k = 0; k < gruppen.Count; k++)
+            {
+                gruppen[k].Panel.Visible = k == i;
+                knoepfe[k].BackColor = k == i ? BLUE : CARD; knoepfe[k].ForeColor = k == i ? BG : Color.White;
+                knoepfe[k].AccessibleName = Tr.T(gruppen[k].Name) + (k == i ? Tr.T(" (ausgewählt)") : "");
+            }
+        }
+        for (int i = 0; i < gruppen.Count; i++) { var n = i; var b = Btn(gruppen[i].Name, () => Zeige(n), CARD); knoepfe.Add(b); leiste.Controls.Add(b); }
+        alle.Controls.Add(leiste);
+        foreach (var g in gruppen) alle.Controls.Add(g.Panel);
+        Zeige(Gh.Token == "" ? 3 : 0);
+        return alle;
     }
 
     // ---------- 2) Neue App · 1) Projekt-Check · 5) Veröffentlichen-Liste · 6) Build-Fehler ----------
@@ -609,7 +648,7 @@ public class MainForm : Form
         c.Controls.Add(Lbl("Prüft jedes Projekt: Update-Repo, Version, Build, Secrets, link-zentrale.json. Was fehlt, schickst du mit einem Klick an Claude.", 9, false, SOFT));
         c.Controls.Add(Wide("🩺 Alle Projekte prüfen", async () =>
         {
-            if (Gh.Token == "") { SetStatus("❌ Zuerst Token eintragen (Maske 1)", true); return; }
+            if (Gh.Token == "") { SetStatus("❌ Zuerst Token eintragen (Reiter 👤 Konto)", true); return; }
             checkPanel.Controls.Clear(); UseWaitCursor = true;
             try
             {
@@ -761,7 +800,7 @@ public class MainForm : Form
             var voll = plan;
             var p = Auftrag.Ab(voll, ab);
             btnWeiter.Visible = false;
-            if (Gh.Token == "") { SetStatus("❌ Zuerst Token eintragen (Maske 1)", true); return; }
+            if (Gh.Token == "") { SetStatus("❌ Zuerst Token eintragen (Reiter 👤 Konto)", true); return; }
             var warn = Auftrag.Warnings(p);
             if (warn.Count > 0 && !Ask("Diese Schritte lassen sich nicht einfach rückgängig machen:\n" + string.Join("\n", warn.Select(w => "• " + w)) + "\n\nWirklich ausführen?")) return;
             foreach (var n in Auftrag.Needs(p).Where(n => Store.Vault(n) == ""))

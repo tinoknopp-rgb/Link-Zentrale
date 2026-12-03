@@ -211,7 +211,7 @@ fun ProjektCheckSection(status: (String) -> Unit) {
         Text("Prüft jedes Projekt: Update-Repo, Version, Build, Secrets, link-zentrale.json. Was fehlt, schickst du mit einem Tipp an Claude.", color = P_SOFT, fontSize = 13.sp)
         Btn(if (busy) "⏳ Prüfe … $info" else "🩺 Alle Projekte prüfen") {
             if (busy) return@Btn
-            if (Sec.token(ctx).isBlank()) { info = "❌ Zuerst Token eintragen (Maske 1)"; return@Btn }
+            if (Sec.token(ctx).isBlank()) { info = "❌ Zuerst Token eintragen (Reiter 👤 Konto)"; return@Btn }
             busy = true; res.clear()
             scope.launch {
                 try {
@@ -278,7 +278,7 @@ fun VeroeffentlichenSection(status: (String) -> Unit) {
                     status(if (neu.isEmpty()) "💬 Keine neuen Kommentare" else "💬 Neue Kommentare: " + neu.joinToString { "${it.first.app} · ${it.first.ziel} (+${it.second})" })
                 }
             }
-            OutlinedButton(onClick = { liste = Liste.alle(ctx) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("↻", color = P_BLUE) }
+            OutlinedButton(onClick = { liste = Liste.alle(ctx) }, modifier = Modifier.a11y("Neu laden").heightIn(min = 48.dp)) { Sym("↻", color = P_BLUE) }
         }
         if (liste.isEmpty()) Text("Noch leer – kommt mit dem ersten Veröffentlichen-Auftrag.", color = P_SOFT, fontSize = 13.sp)
         liste.groupBy { it.app }.forEach { (app, l) ->
@@ -289,12 +289,12 @@ fun VeroeffentlichenSection(status: (String) -> Unit) {
                         Text((if (e.status == "ok") "✅ " else "⏳ ") + e.ziel, color = Color.White, fontSize = 14.sp)
                         Text(e.datum + (if (e.kommentare >= 0) " · 💬 ${e.kommentare}" else ""), color = P_SOFT, fontSize = 12.sp)
                     }
-                    if (e.link.isNotBlank()) TextButton(onClick = { open(ctx, e.link) }) { Text("↗", color = P_BLUE) }
+                    if (e.link.isNotBlank()) TextButton(onClick = { open(ctx, e.link) }, modifier = Modifier.a11y("Öffnen")) { Sym("↗", color = P_BLUE) }
                     TextButton(onClick = {
                         val neu = e.mit(status = if (e.status == "ok") "offen" else "ok"); Liste.merken(ctx, neu); liste = Liste.alle(ctx)
                         if (neu.status == "ok") linkFuer = neu
-                    }) { Text(if (e.status == "ok") "↺" else "✔", color = P_GREEN) }
-                    TextButton(onClick = { Liste.speichern(ctx, liste.filter { it.key != e.key }); liste = Liste.alle(ctx) }) { Text("🗑", color = P_PINK) }
+                    }, modifier = Modifier.a11y(if (e.status == "ok") "Wieder öffnen" else "Als erledigt markieren")) { Sym(if (e.status == "ok") "↺" else "✔", color = P_GREEN) }
+                    TextButton(onClick = { Liste.speichern(ctx, liste.filter { it.key != e.key }); liste = Liste.alle(ctx) }, modifier = Modifier.a11y("Löschen")) { Sym("🗑", color = P_PINK) }
                 }
             }
         }

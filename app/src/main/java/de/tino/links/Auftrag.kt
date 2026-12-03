@@ -131,7 +131,7 @@ fun AuftragSection(status: (String) -> Unit) {
         val voll = plan ?: return
         val p = Auftrag.ab(voll, ab)
         val token = Sec.token(ctx)
-        if (token.isBlank()) { err = "❌ Zuerst Token eintragen (Maske 1)"; return }
+        if (token.isBlank()) { err = "❌ Zuerst Token eintragen (Reiter 👤 Konto)"; return }
         if (missing.any { it.value.isBlank() }) { err = "❌ Bitte alle Werte unten eintragen"; return }
         missing.forEach { (k, v) -> Sec.setVault(ctx, k, v) }
         vaultCount = Sec.vaultNames(ctx).size
@@ -196,7 +196,7 @@ fun AuftragSection(status: (String) -> Unit) {
                             Text(n, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             Text(w.take(160), color = A_SOFT, fontSize = 12.sp)
                         }
-                        TextButton(onClick = { copy(ctx, w) }) { Text("📋", color = A_BLUE) }
+                        TextButton(onClick = { copy(ctx, w) }, modifier = Modifier.a11y("Kopieren")) { Sym("📋", color = A_BLUE) }
                     }
                 }
             }

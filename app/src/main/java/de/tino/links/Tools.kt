@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -410,7 +411,7 @@ fun ToolsScreen(onBack: () -> Unit) {
     BackHandler(onBack = onBack)
 
     var token by remember { mutableStateOf(Sec.token(ctx)) }
-    var status by remember { mutableStateOf(if (token.isBlank()) "Zuerst Token eintragen (Maske 1)" else "…") }
+    var status by remember { mutableStateOf(if (token.isBlank()) "Zuerst Token eintragen (Reiter 👤 Konto)" else "…") }
     var repos by remember { mutableStateOf<List<Api.Repo>>(emptyList()) }
     var repo by remember { mutableStateOf<Api.Repo?>(null) }
     var assets by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -435,19 +436,37 @@ fun ToolsScreen(onBack: () -> Unit) {
         if (token.isNotBlank()) run("Anmelden", { loadRepos() }) { Api.me() }
     }
 
-    Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("←", fontSize = 26.sp, color = BLUE) }
+    // Reiter statt einer langen Seite. Alle Inhalte bleiben „am Leben“ (laufende Aufträge, Eingaben) – nur unsichtbar.
+    var tab by rememberSaveable { mutableIntStateOf(if (token.isBlank()) 3 else 0) }
+    val scroll = rememberScrollState()
+    LaunchedEffect(tab) { scroll.scrollTo(0) }
+    val tabs = listOf("📥 Aufträge", "🩺 Projekte", "📁 Repo", "👤 Konto")
+
+    Column(Modifier.fillMaxSize().systemBarsPadding()) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 8.dp)) {
+            TextButton(onClick = onBack, modifier = Modifier.a11y("Zurück")) { Sym("←", fontSize = 26.sp, color = BLUE) }
             Text("Werkzeuge", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
         }
-        Text(status, color = if (status.startsWith("❌")) PINK else SOFT, fontSize = 14.sp, modifier = Modifier.padding(bottom = 6.dp))
-
+        // Statuszeile bleibt immer sichtbar (scrollt nicht weg)
+        Text(status, color = if (status.startsWith("❌")) PINK else SOFT, fontSize = 14.sp, maxLines = 3,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        ScrollableTabRow(selectedTabIndex = tab, containerColor = Lz.bg, contentColor = Lz.primary, edgePadding = 8.dp) {
+            tabs.forEachIndexed { i, t ->
+                Tab(selected = tab == i, onClick = { tab = i }, modifier = Modifier.heightIn(min = 48.dp),
+                    text = { Text(t, color = if (tab == i) Color.White else SOFT, fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal) })
+            }
+        }
+    Column(Modifier.weight(1f).verticalScroll(scroll).padding(16.dp)) {
+      Column(Modifier.sichtbar(tab == 0)) {
         // Auftrag von Claude: ein Code-Block → alles automatisch in die richtigen Masken
         AuftragSection { status = it; if (it.startsWith("✅ Auftrag")) loadRepos() }
         NeueAppSection { status = it }
+      }
+      Column(Modifier.sichtbar(tab == 1)) {
         ProjektCheckSection { status = it }
         VeroeffentlichenSection { status = it }
-
+      }
+      Column(Modifier.sichtbar(tab == 3)) {
         // 1 — Token
         Section("1 🔑 Token") {
             Text("„Neuen Token erstellen“ öffnet GitHub mit fertig ausgefüllter Maske. Dort nur Ablauf wählen → Generate token → kopieren → hier einfügen.", color = SOFT, fontSize = 13.sp)
@@ -479,11 +498,13 @@ fun ToolsScreen(onBack: () -> Unit) {
             }
         }
 
+      }
+      Column(Modifier.sichtbar(tab == 2)) {
         // 2 — Repo wählen + alle Links
         Section("2 📁 Repo & Links") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { Picker("Repo wählen", repos, repo, { (if (it.private) "🔒 " else "🌍 ") + it.name }) { repo = it; loadRepo(it) } }
-                TextButton(onClick = { loadRepos() }) { Text("↻", fontSize = 22.sp, color = BLUE) }
+                TextButton(onClick = { loadRepos() }, modifier = Modifier.a11y("Neu laden")) { Sym("↻", fontSize = 22.sp, color = BLUE) }
             }
             repo?.let { r ->
                 val links = buildList {
@@ -501,8 +522,8 @@ fun ToolsScreen(onBack: () -> Unit) {
                             Text(n, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                             Text(u, color = SOFT, fontSize = 11.sp)
                         }
-                        TextButton(onClick = { copy(ctx, u) }) { Text("📋") }
-                        TextButton(onClick = { open(ctx, u) }) { Text("↗") }
+                        TextButton(onClick = { copy(ctx, u) }, modifier = Modifier.a11y("Kopieren")) { Sym("📋") }
+                        TextButton(onClick = { open(ctx, u) }, modifier = Modifier.a11y("Öffnen")) { Sym("↗") }
                     }
                 }
             }
@@ -594,10 +615,10 @@ fun ToolsScreen(onBack: () -> Unit) {
                             val z = withContext(Dispatchers.IO) { try { PflegeApi.fehler(r.full, b.id) } catch (e: Exception) { listOf("❌ ${e.message}") } }
                             fehler = Triple("🔍 ${r.name} ${b.title}", z, Pflege.fehlerText(r.full, b.title, z))
                         }
-                    }) { Text("🔍") }
-                    if (b.status == "⏳") TextButton(onClick = { val r = repo; if (r != null) run("Abbrechen") { Api.cancel(r, b) } }) { Text("⏹") }
-                    else TextButton(onClick = { val r = repo; if (r != null) run("Wiederholen") { Api.rerun(r, b) } }) { Text("🔁") }
-                    TextButton(onClick = { open(ctx, b.url) }) { Text("↗") }
+                    }, modifier = Modifier.a11y("Build-Fehler ansehen")) { Sym("🔍") }
+                    if (b.status == "⏳") TextButton(onClick = { val r = repo; if (r != null) run("Abbrechen") { Api.cancel(r, b) } }, modifier = Modifier.a11y("Build abbrechen")) { Sym("⏹") }
+                    else TextButton(onClick = { val r = repo; if (r != null) run("Wiederholen") { Api.rerun(r, b) } }, modifier = Modifier.a11y("Build wiederholen")) { Sym("🔁") }
+                    TextButton(onClick = { open(ctx, b.url) }, modifier = Modifier.a11y("Öffnen")) { Sym("↗") }
                 }
             }
         }
@@ -613,8 +634,8 @@ fun ToolsScreen(onBack: () -> Unit) {
                         val u = "${repo?.html}/releases/download/${v.tag}/$f"
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("⬇ $f", color = SOFT, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { copy(ctx, u) }) { Text("📋") }
-                            TextButton(onClick = { share(ctx, "$f: $u") }) { Text("📤") }
+                            TextButton(onClick = { copy(ctx, u) }, modifier = Modifier.a11y("Kopieren")) { Sym("📋") }
+                            TextButton(onClick = { share(ctx, "$f: $u") }, modifier = Modifier.a11y("Teilen")) { Sym("📤") }
                         }
                     }
                     Row {
@@ -668,7 +689,9 @@ fun ToolsScreen(onBack: () -> Unit) {
                 if (r != null) confirm = Triple("Repo ${r.full} endgültig löschen?", r.name, { run("Repo löschen", { repo = null; loadRepos() }) { Api.deleteRepo(r.full) } })
             }
         }
+      }
         Spacer(Modifier.height(30.dp))
+    }
     }
 
     confirm?.let { (title, must, action) ->
