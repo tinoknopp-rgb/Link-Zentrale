@@ -125,7 +125,7 @@ fun ReviewsScreen(project: String, repo: String, onBack: () -> Unit) {
                 Column(Modifier.padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("${kind(i.title)} ${i.title}", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                        if (isNew) Badge(containerColor = PINK) { Text("neu", color = Color.White) }
+                        if (isNew) Badge(containerColor = Lz.accent) { Text("neu", color = Lz.onAccent) }
                     }
                     Text("${i.date} • #${i.number} • ${if (i.open) "offen" else "erledigt ✔"} • 💬 ${i.comments}", color = SOFT, fontSize = 12.sp)
                     Text(i.body.substringBefore("\n---").trim().take(160), color = SOFT, fontSize = 13.sp, maxLines = 3, modifier = Modifier.padding(top = 4.dp))
