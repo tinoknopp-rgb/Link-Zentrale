@@ -320,5 +320,15 @@
 "Wieder öffnen": "Reopen",
 "Anleitung": "Help",
 "Feedback geben": "Give feedback",
-"Per E-Mail senden": "Send by email"
+"Per E-Mail senden": "Send by email",
+"läuft": "running",
+"wartet": "waiting",
+"⏳ Läuft … ": "⏳ Running … ",
+"Abgebrochen bei Schritt": "Stopped at step",
+"erledigt · ": "done · ",
+"Alle ": "All ",
+" Schritte erledigt": " steps done",
+"GitHub-Sperre – nächster Versuch in": "GitHub limit – next try in",
+"Schritt ": "Step ",
+" von ": " of "
 }

@@ -772,6 +772,8 @@ public class MainForm : Form
         Plan? plan = null;
         var btnVault = Btn($"🔐 Tresor leeren ({Store.VaultCount})", () => { }, PINK);
         int? weiterAb = null;   // 3) Fortsetzen ab Schritt (0-basiert)
+        var busy = false;
+        var btnGo = Btn("▶ Ausführen", () => { });
         var btnWeiter = Btn("▶ Weiter", () => { }, PINK); btnWeiter.Visible = false;
         async void Check()
         {
@@ -810,12 +812,41 @@ public class MainForm : Form
                 Store.SetVault(n, v);
             }
             btnVault.Text = Tr.T($"🔐 Tresor leeren ({Store.VaultCount})");
+            if (busy) return;
+            busy = true; btnGo.Enabled = false; btnGo.Text = Tr.T("⏳ Läuft …");
+            // Fortschritt: Balken + Zeile „Schritt 3 von 8 · 25 % · 0:42“ und je Schritt ○ / ⏳ / ✅ / ❌
             auftragPanel.Controls.Clear();
+            int gesamt = voll.Schritte.Count, fertig = ab, aktiv = ab;
+            auftragPanel.Controls.Add(Lbl($"„{voll.Titel}“ – {gesamt} Schritte:", 10, true));
+            var zeilen = new List<Label>();
+            for (int i = 0; i < gesamt; i++)
+            {
+                var z = Lbl($"{(i < ab ? "✅" : "○")}  {i + 1}. {Auftrag.Describe(voll.Schritte[i])}", 9, false, i < ab ? Color.White : SOFT);
+                z.MaximumSize = new Size(W - 40, 0); zeilen.Add(z); auftragPanel.Controls.Add(z);
+            }
+            var bar = new ProgressBar { Width = W - 40, Height = 10, Maximum = Math.Max(gesamt, 1), Value = Math.Min(fertig, Math.Max(gesamt, 1)),
+                Style = fertig == 0 ? ProgressBarStyle.Marquee : ProgressBarStyle.Continuous, MarqueeAnimationSpeed = 30, Margin = new Padding(3, 10, 3, 3) };
+            var lauf = Lbl("", 10, true, BLUE); lauf.AccessibleRole = AccessibleRole.StatusBar;
+            auftragPanel.Controls.Add(bar); auftragPanel.Controls.Add(lauf);
+            var uhr = System.Diagnostics.Stopwatch.StartNew();
+            DateTime? warteBis = null;
+            void Zeige()
+            {
+                var sek = (long)uhr.Elapsed.TotalSeconds;
+                lauf.Text = warteBis is DateTime wb
+                    ? Tr.T($"⏸ GitHub-Sperre – nächster Versuch in {Auftrag.Dauer(Math.Max(0, (long)(wb - DateTime.Now).TotalSeconds))}")
+                    : Tr.T("⏳ " + Auftrag.LaufText(aktiv + 1, gesamt, fertig, sek));
+                btnGo.Text = Tr.T($"⏳ Läuft … {Auftrag.Dauer(sek)}");
+            }
+            void Markiere(int i, string sym, Color c) { zeilen[i].Text = $"{sym}  {i + 1}. {Auftrag.Describe(voll.Schritte[i])}"; zeilen[i].ForeColor = c; zeilen[i].Font = new Font(zeilen[i].Font, sym == "⏳" ? FontStyle.Bold : FontStyle.Regular); }
+            using var tick = new System.Windows.Forms.Timer { Interval = 1000 };
+            tick.Tick += (_, _) => Zeige(); tick.Start();
             UseWaitCursor = true;
             var ok = true;
             for (int i = 0; i < p.Schritte.Count && ok; i++)
             {
-                var st = p.Schritte[i]; var nr = $"{ab + i + 1}/{voll.Schritte.Count}";
+                var st = p.Schritte[i]; var nr = $"{ab + i + 1}/{gesamt}";
+                aktiv = ab + i; Markiere(aktiv, "⏳", BLUE); Zeige();
                 SetStatus($"⏳ {nr} {Auftrag.Describe(st)}");
                 if (i > 0 && st.Aktion == "repo") await Task.Delay(3000);   // GitHub sperrt bei vielen neuen Repos in kurzer Zeit
                 for (int versuch = 0; ; versuch++)
@@ -824,23 +855,33 @@ public class MainForm : Form
                     {
                         var res = await Step(st);
                         auftragPanel.Controls.Add(Lbl($"{nr} {res}", 9));
+                        Markiere(aktiv, "✅", Color.White); fertig++;
+                        bar.Style = ProgressBarStyle.Continuous; bar.Value = Math.Min(fertig, bar.Maximum); Zeige();
                         if (Pflege.EintragFuer(st, voll.Titel, res, DateTime.Now.ToString("yyyy-MM-dd")) is Eintrag ein) Liste.Merken(ein);   // 5) Veröffentlichen-Liste
                         break;
                     }
                     catch (Exception e) when (Pflege.IstSperre(e.Message) && versuch < 3)
                     {
                         auftragPanel.Controls.Add(Lbl($"⏳ {nr} GitHub-Sperre – warte 5 Min. und versuche es nochmal ({versuch + 1}/3) …", 9, false, SOFT));
+                        Markiere(aktiv, "⏸", BLUE); warteBis = DateTime.Now.AddMinutes(5); Zeige();
                         await Task.Delay(TimeSpan.FromMinutes(5));
+                        warteBis = null; Markiere(aktiv, "⏳", BLUE); Zeige();
                     }
                     catch (Exception e)
                     {
                         auftragPanel.Controls.Add(Lbl($"❌ {nr} {Auftrag.Describe(st)}: {e.Message}", 9, false, PINK)); ok = false;
+                        Markiere(aktiv, "❌", PINK);
                         weiterAb = ab + i; btnWeiter.Text = Tr.T($"▶ Ab Schritt {ab + i + 1} weiter"); btnWeiter.Visible = true;
                         break;
                     }
                 }
             }
-            UseWaitCursor = false;
+            tick.Stop(); UseWaitCursor = false;
+            var dauer = Auftrag.Dauer((long)uhr.Elapsed.TotalSeconds);
+            bar.Style = ProgressBarStyle.Continuous;
+            lauf.ForeColor = ok ? Color.White : PINK;
+            lauf.Text = Tr.T(ok ? $"✅ Alle {gesamt} Schritte erledigt · {dauer}" : $"❌ Abgebrochen bei Schritt {aktiv + 1} · {fertig} von {gesamt} erledigt · {dauer}");
+            busy = false; btnGo.Enabled = true; btnGo.Text = Tr.T("▶ Ausführen");
             SetStatus(ok ? $"✅ Auftrag „{p.Titel}“ erledigt" : "❌ Auftrag abgebrochen – siehe Liste", !ok);
             RenderListe();
             if (ok) await LoadRepos();
@@ -930,7 +971,8 @@ public class MainForm : Form
                 try { tb.Text = System.IO.File.ReadAllText(d.FileName, System.Text.Encoding.UTF8).TrimStart('\uFEFF'); SetStatus("📂 Auftrag aus Datei geladen"); }
                 catch (Exception ex) { SetStatus("❌ Datei konnte nicht gelesen werden: " + ex.Message, true); }
             }, PINK),
-            Btn("▶ Ausführen", async () => await Go())));
+            btnGo));
+        btnGo.Click += async (_, _) => await Go();
         btnWeiter.Click += async (_, _) => { if (weiterAb is int w) await Go(w); };
         c.Controls.Add(tb);
         c.Controls.Add(auftragPanel);

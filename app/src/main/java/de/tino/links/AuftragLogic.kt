@@ -163,6 +163,13 @@ object Auftrag {
     /** Teil eines Auftrags ab Schritt i (0-basiert) – zum Fortsetzen nach einem Fehler */
     fun ab(p: Plan, i: Int) = Plan(p.titel, p.schritte.drop(i.coerceIn(0, p.schritte.size)))
 
+    /** Dauer als „0:42“ / „12:05“ */
+    fun dauer(sek: Long): String = "${sek / 60}:${(sek % 60).toString().padStart(2, '0')}"
+
+    /** Fortschritt-Zeile während der Ausführung, z. B. „Schritt 3 von 8 · 25 % · 0:42“ (fertig = schon erledigte Schritte) */
+    fun laufText(nr: Int, gesamt: Int, fertig: Int, sek: Long): String =
+        "Schritt $nr von $gesamt · ${if (gesamt == 0) 0 else fertig * 100 / gesamt} % · ${dauer(sek)}"
+
     fun warnings(p: Plan): List<String> = p.schritte.filter {
         (it.aktion in OEFFENTLICH && !(it.aktion == "devto" && it.b("entwurf") != false)) || it.aktion == "version_loeschen" || (it.aktion == "einstellungen" && it.b("oeffentlich") == true) ||
             (it.aktion == "dateien" && it.dateien.any { d -> d.loeschen })

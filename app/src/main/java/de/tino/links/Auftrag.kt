@@ -12,7 +12,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -27,18 +32,24 @@ object AuftragRun {
     /**
      * Führt alle Schritte aus. start = Nummer des ersten Schritts (beim Fortsetzen), fertig = nach jedem erfolgreichen Schritt.
      * Bei einer GitHub-Sperre wartet die App selbst (3 × 5 Min.), solange sie offen ist.
+     * stand(Index im ganzen Auftrag, Zustand): 'l' läuft · 'w' wartet (Sperre) · 'o' erledigt · 'x' Fehler – für die Fortschrittsanzeige.
      */
     fun run(p: Auftrag.Plan, token: String, vault: (String) -> String, log: (String) -> Unit, hint: (Hinweis) -> Unit,
-            start: Int = 0, gesamt: Int = p.schritte.size, fertig: (Auftrag.Schritt, String) -> Unit = { _, _ -> }): Boolean {
+            start: Int = 0, gesamt: Int = p.schritte.size, stand: (Int, Char) -> Unit = { _, _ -> },
+            fertig: (Auftrag.Schritt, String) -> Unit = { _, _ -> }): Boolean {
         p.schritte.forEachIndexed { i, s ->
             val nr = "${start + i + 1}/$gesamt"
+            stand(start + i, 'l')
             if (i > 0 && s.aktion == "repo") Thread.sleep(3000)   // GitHub sperrt bei vielen neuen Repos in kurzer Zeit
             var versuch = 0
             while (true) {
-                try { val r = step(s, token, vault, hint); log("$nr $r"); fertig(s, r); break }
+                try { val r = step(s, token, vault, hint); log("$nr $r"); stand(start + i, 'o'); fertig(s, r); break }
                 catch (e: Exception) {
-                    if (Pflege.istSperre(e.message) && versuch < 3) { versuch++; log("⏳ $nr GitHub-Sperre – warte 5 Min. und versuche es nochmal ($versuch/3) …"); Thread.sleep(5 * 60_000L); continue }
-                    log("❌ $nr ${Auftrag.describe(s)}: ${e.message}"); return false
+                    if (Pflege.istSperre(e.message) && versuch < 3) {
+                        versuch++; log("⏳ $nr GitHub-Sperre – warte 5 Min. und versuche es nochmal ($versuch/3) …")
+                        stand(start + i, 'w'); Thread.sleep(5 * 60_000L); stand(start + i, 'l'); continue
+                    }
+                    log("❌ $nr ${Auftrag.describe(s)}: ${e.message}"); stand(start + i, 'x'); return false
                 }
             }
         }
@@ -105,11 +116,17 @@ fun AuftragSection(status: (String) -> Unit) {
     var vaultMsg by remember { mutableStateOf("") }
 
     var weiterAb by remember { mutableStateOf<Int?>(null) }   // 3) Fortsetzen ab Schritt (0-basiert)
+    // Fortschritt: Zustand je Schritt ('l' läuft, 'w' wartet, 'o' erledigt, 'x' Fehler), Laufzeit, Wartezeit bei GitHub-Sperre
+    val zustand = remember { mutableStateMapOf<Int, Char>() }
+    var startMs by remember { mutableLongStateOf(0L) }
+    var sek by remember { mutableLongStateOf(0L) }
+    var warteBis by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(busy) { while (busy) { sek = (System.currentTimeMillis() - startMs) / 1000; delay(1000) } }
 
     fun ready(p: Auftrag.Plan) { plan = p; err = ""; weiterAb = null; Auftrag.needs(p).filter { Sec.vault(ctx, it).isBlank() }.forEach { missing[it] = "" } }
 
     fun check(t: String) {
-        raw = t; log.clear(); hints.clear(); missing.clear(); weiterAb = null
+        raw = t; log.clear(); hints.clear(); missing.clear(); weiterAb = null; zustand.clear()
         if (t.isBlank()) { plan = null; err = ""; return }
         try {
             val p0 = Auftrag.parse(t, USER)
@@ -135,13 +152,16 @@ fun AuftragSection(status: (String) -> Unit) {
         if (missing.any { it.value.isBlank() }) { err = "❌ Bitte alle Werte unten eintragen"; return }
         missing.forEach { (k, v) -> Sec.setVault(ctx, k, v) }
         vaultCount = Sec.vaultNames(ctx).size
+        if (ab == 0) zustand.clear() else zustand.keys.filter { it >= ab }.forEach { zustand.remove(it) }
+        startMs = System.currentTimeMillis(); sek = 0; warteBis = 0
         busy = true; err = ""; log.clear(); hints.clear()
         status("⏳ Auftrag „${p.titel}“ läuft …")
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 Api.token = token
                 AuftragRun.run(p, token, { Sec.vault(ctx, it) }, { l -> scope.launch { log.add(l) } }, { h -> scope.launch { hints.add(h) } },
-                    start = ab, gesamt = voll.schritte.size) { s, r ->
+                    start = ab, gesamt = voll.schritte.size,
+                    stand = { i, z -> scope.launch { zustand[i] = z; warteBis = if (z == 'w') System.currentTimeMillis() + 5 * 60_000L else 0L } }) { s, r ->
                     // 5) Veröffentlichen-Schritte in die Liste
                     Pflege.eintragFuer(s, voll.titel, r, heute())?.let { Liste.merken(ctx, it) }
                 }
@@ -174,11 +194,13 @@ fun AuftragSection(status: (String) -> Unit) {
         if (err.isNotEmpty()) Text(err, color = A_PINK, fontSize = 14.sp)
         plan?.let { p ->
             Text("„${p.titel}“ – ${p.schritte.size} Schritte:", color = Color.White, fontWeight = FontWeight.Bold)
-            p.schritte.forEachIndexed { i, s -> Text("${i + 1}. ${Auftrag.describe(s)}", color = Color.White, fontSize = 13.sp) }
+            p.schritte.forEachIndexed { i, s -> SchrittZeile(i, Auftrag.describe(s), zustand[i], busy) }
+            // direkt über dem Knopf, damit man nach dem Tippen sofort sieht, dass gearbeitet wird
+            if (busy || zustand.isNotEmpty()) Fortschritt(p.schritte.size, zustand, busy, sek, warteBis)
             missing.keys.sorted().forEach { k ->
                 Field(missing[k] ?: "", "Wert für $k (wird verschlüsselt gemerkt)", secret = true) { missing[k] = it.trim() }
             }
-            Btn(if (busy) "⏳ Läuft …" else "▶ Ausführen") { if (!busy) { if (Auftrag.warnings(p).isNotEmpty()) ask = true else go() } }
+            Btn(if (busy) "⏳ Läuft … ${Auftrag.dauer(sek)}" else "▶ Ausführen") { if (!busy) { if (Auftrag.warnings(p).isNotEmpty()) ask = true else go() } }
         }
         log.forEach { Text(it, color = if (it.startsWith("❌")) A_PINK else Color.White, fontSize = 13.sp) }
         weiterAb?.let { i -> if (!busy && plan != null) Btn("▶ Ab Schritt ${i + 1} weiter", A_PINK) { go(i) } }
@@ -224,5 +246,50 @@ fun AuftragSection(status: (String) -> Unit) {
             confirmButton = { TextButton(onClick = { ask = false; go() }) { Text("Ja, ausführen", color = A_PINK) } },
             dismissButton = { TextButton(onClick = { ask = false }) { Text("Abbrechen") } }
         )
+    }
+}
+
+/** Balken + Zeile „Schritt 3 von 8 · 25 % · 0:42“ – TalkBack liest Änderungen vor */
+@Composable
+private fun Fortschritt(gesamt: Int, zustand: Map<Int, Char>, busy: Boolean, sek: Long, warteBis: Long) {
+    val fertig = zustand.count { it.value == 'o' }
+    val fehler = zustand.values.any { it == 'x' }
+    val aktiv = zustand.entries.firstOrNull { it.value == 'l' || it.value == 'w' }?.key
+    val farbe = when { fehler -> Lz.accent; !busy && fertig == gesamt -> Lz.success; else -> Lz.primary }
+    val zeile = when {
+        fehler && !busy -> "❌ Abgebrochen bei Schritt ${(zustand.entries.first { it.value == 'x' }.key) + 1} · $fertig von $gesamt erledigt · ${Auftrag.dauer(sek)}"
+        !busy -> "✅ Alle $gesamt Schritte erledigt · ${Auftrag.dauer(sek)}"
+        warteBis > 0 -> "⏸ GitHub-Sperre – nächster Versuch in ${Auftrag.dauer(((warteBis - System.currentTimeMillis()) / 1000).coerceAtLeast(0))}"
+        else -> "⏳ " + Auftrag.laufText((aktiv ?: fertig) + 1, gesamt, fertig, sek)
+    }
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (busy && fertig == 0 && warteBis == 0L)   // noch nichts erledigt → laufender Balken, damit man sofort Bewegung sieht
+            LinearProgressIndicator(Modifier.fillMaxWidth().height(6.dp), color = farbe, trackColor = Lz.bg)
+        else
+            LinearProgressIndicator({ if (gesamt == 0) 0f else fertig / gesamt.toFloat() }, Modifier.fillMaxWidth().height(6.dp), color = farbe, trackColor = Lz.bg)
+        Text(zeile, color = if (fehler && !busy) Lz.accent else Lz.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    }
+}
+
+/** Eine Schritt-Zeile mit Zustand: ○ offen · Kreisel läuft · ⏸ wartet · ✅ erledigt · ❌ Fehler */
+@Composable
+private fun SchrittZeile(i: Int, text: String, z: Char?, busy: Boolean) {
+    val name = when (z) { 'l' -> "läuft"; 'w' -> "wartet"; 'o' -> "erledigt"; 'x' -> "Fehler"; else -> "offen" }
+    Row(Modifier.fillMaxWidth().heightIn(min = 28.dp).semantics(mergeDescendants = true) { stateDescription = tr(name) }, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Box(Modifier.width(28.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
+            when (z) {
+                'l' -> CircularProgressIndicator(Modifier.size(16.dp), color = Lz.primary, strokeWidth = 2.dp)
+                'w' -> Sym("⏸", fontSize = 13.sp)
+                'o' -> Sym("✅", fontSize = 13.sp)
+                'x' -> Sym("❌", fontSize = 13.sp)
+                else -> Sym("○", color = Lz.muted, fontSize = 13.sp)
+            }
+        }
+        val laeuft = z == 'l' || z == 'w'
+        Text("${i + 1}. $text", fontSize = 13.sp,
+            color = when { z == 'x' -> Lz.accent; laeuft -> Lz.primary; z == null && busy -> Lz.muted; else -> Lz.text },
+            fontWeight = if (laeuft) FontWeight.SemiBold else FontWeight.Normal,
+            modifier = Modifier.weight(1f))
     }
 }

@@ -203,6 +203,13 @@ public static class Auftrag
     /// <summary>Teil eines Auftrags ab Schritt i (0-basiert) – zum Fortsetzen nach einem Fehler</summary>
     public static Plan Ab(Plan p, int i) => new(p.Titel, p.Schritte.Skip(Math.Clamp(i, 0, p.Schritte.Count)).ToList());
 
+    /// <summary>Dauer als „0:42“ / „12:05“</summary>
+    public static string Dauer(long sek) => $"{sek / 60}:{sek % 60:00}";
+
+    /// <summary>Fortschritt-Zeile während der Ausführung, z. B. „Schritt 3 von 8 · 25 % · 0:42“</summary>
+    public static string LaufText(int nr, int gesamt, int fertig, long sek) =>
+        $"Schritt {nr} von {gesamt} · {(gesamt == 0 ? 0 : fertig * 100 / gesamt)} % · {Dauer(sek)}";
+
     public static List<string> Warnings(Plan p) => p.Schritte.Where(s =>
         (OEFFENTLICH.Contains(s.Aktion) && !(s.Aktion == "devto" && s.B("entwurf") != false)) || s.Aktion == "version_loeschen" || (s.Aktion == "einstellungen" && s.B("oeffentlich") == true) ||
         (s.Aktion == "dateien" && s.Dateien.Any(d => d.Loeschen))).Select(Describe).ToList();

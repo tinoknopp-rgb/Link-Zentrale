@@ -102,4 +102,10 @@ class AuftragTest {
         val dup = try { Auftrag.insertLine(t, "- [A](a)", ""); "" } catch (x: Exception) { x.message ?: "" }
         assertTrue(dup.contains("schon"))
     }
+
+    @Test fun fortschritt() {
+        assertEquals("0:42", Auftrag.dauer(42)); assertEquals("12:05", Auftrag.dauer(725))
+        assertEquals("Schritt 3 von 8 · 25 % · 1:00", Auftrag.laufText(3, 8, 2, 60))
+        assertEquals("Schritt 1 von 0 · 0 % · 0:00", Auftrag.laufText(1, 0, 0, 0))
+    }
 }

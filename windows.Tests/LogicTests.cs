@@ -224,4 +224,11 @@ public class PflegeTests
         Assert.Equal(new[] { "ordner", "build" }, x.Schritte.Select(s => s.Aktion));
         Assert.Contains("eigenen", Assert.ThrowsAny<Exception>(() => Auftrag.Parse("{\"schritte\":[{\"aktion\":\"laden\",\"repo\":\"boese/x\",\"pfad\":\"a\"}]}", "max")).Message);
     }
+
+    [Fact] public void Fortschritt()
+    {
+        Assert.Equal("0:42", Auftrag.Dauer(42)); Assert.Equal("12:05", Auftrag.Dauer(725));
+        Assert.Equal("Schritt 3 von 8 · 25 % · 1:00", Auftrag.LaufText(3, 8, 2, 60));
+        Assert.Equal("Schritt 1 von 0 · 0 % · 0:00", Auftrag.LaufText(1, 0, 0, 0));
+    }
 }
