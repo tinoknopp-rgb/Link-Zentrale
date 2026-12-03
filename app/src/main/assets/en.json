@@ -330,5 +330,9 @@
 " Schritte erledigt": " steps done",
 "GitHub-Sperre – nächster Versuch in": "GitHub limit – next try in",
 "Schritt ": "Step ",
-" von ": " of "
+" von ": " of ",
+"🗑 Leeren": "🗑 Clear",
+"🗑 Alles leeren": "🗑 Clear all",
+"🗑 Auftrag geleert – bereit für den nächsten": "🗑 Task cleared – ready for the next one",
+"⏳ Auftrag läuft noch – erst danach leeren": "⏳ Task still running – clear it afterwards"
 }

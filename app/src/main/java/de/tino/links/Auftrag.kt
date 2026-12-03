@@ -191,6 +191,8 @@ fun AuftragSection(status: (String) -> Unit) {
         val big = raw.length > 4000
         OutlinedTextField(if (big) "" else raw, { check(it) }, modifier = Modifier.fillMaxWidth().heightIn(max = 160.dp), maxLines = 6,
             label = { Text(if (big) "Auftrag eingefügt (${raw.length / 1024} KB)" else "… oder hier einfügen") })
+        if (!busy && raw.isNotEmpty()) TextButton(onClick = { check(""); vaultMsg = ""; status("🗑 Auftrag geleert – bereit für den nächsten") },
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("🗑 Leeren", color = A_PINK) }
         if (err.isNotEmpty()) Text(err, color = A_PINK, fontSize = 14.sp)
         plan?.let { p ->
             Text("„${p.titel}“ – ${p.schritte.size} Schritte:", color = Color.White, fontWeight = FontWeight.Bold)
@@ -222,6 +224,11 @@ fun AuftragSection(status: (String) -> Unit) {
                     }
                 }
             }
+        }
+        // Alles leeren: Auftrag, Liste, Ergebnisse – ohne App-Neustart (nicht während ein Auftrag läuft)
+        if (!busy && (raw.isNotEmpty() || log.isNotEmpty() || hints.isNotEmpty() || err.isNotEmpty())) {
+            OutlinedButton(onClick = { check(""); vaultMsg = ""; status("🗑 Auftrag geleert – bereit für den nächsten") },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("🗑 Alles leeren", color = A_PINK) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { copy(ctx, auftragVorlage()) }, modifier = Modifier.weight(1f)) { Text("📋 Satz für Claude", color = A_BLUE, fontSize = 12.sp) }

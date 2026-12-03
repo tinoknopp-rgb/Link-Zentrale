@@ -971,7 +971,13 @@ public class MainForm : Form
                 try { tb.Text = System.IO.File.ReadAllText(d.FileName, System.Text.Encoding.UTF8).TrimStart('\uFEFF'); SetStatus("📂 Auftrag aus Datei geladen"); }
                 catch (Exception ex) { SetStatus("❌ Datei konnte nicht gelesen werden: " + ex.Message, true); }
             }, PINK),
-            btnGo));
+            btnGo,
+            Btn("🗑 Leeren", () =>   // Alles leeren: Auftrag, Liste, Ergebnisse – ohne Neustart
+            {
+                if (busy) { SetStatus("⏳ Auftrag läuft noch – erst danach leeren"); return; }
+                tb.Text = ""; auftragPanel.Controls.Clear(); btnWeiter.Visible = false; weiterAb = null; plan = null;
+                SetStatus("🗑 Auftrag geleert – bereit für den nächsten"); tb.Focus();
+            }, SOFT)));
         btnGo.Click += async (_, _) => await Go();
         btnWeiter.Click += async (_, _) => { if (weiterAb is int w) await Go(w); };
         c.Controls.Add(tb);

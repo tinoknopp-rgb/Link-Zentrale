@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("Link-Zentrale")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0+0b0c112ad6c3a07e19d20d495a15c2ce1f677a16")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0+6ae7eb294602e00bcfd00860aa2c0fcf63210434")]
 [assembly: System.Reflection.AssemblyProductAttribute("Link-Zentrale")]
 [assembly: System.Reflection.AssemblyTitleAttribute("Link-Zentrale")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]
