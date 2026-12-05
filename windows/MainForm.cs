@@ -7,9 +7,42 @@ static class Program
     [STAThread]
     static void Main()
     {
+        // Nur eine Link-Zentrale: läuft schon eine, wird sie nach vorne geholt; hängt sie, wird sie beendet (kein Task-Manager nötig)
+        using var mx = new Mutex(true, "Link-Zentrale-" + Environment.UserName, out var frei);
+        if (!frei && !Instanz.Uebernehmen(mx)) return;
         ApplicationConfiguration.Initialize();
         Crash.Install();
         Application.Run(new MainForm());
+    }
+}
+
+static class Instanz
+{
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+
+    /// <summary>true = diese Instanz soll starten (die alte hing und wurde beendet); false = alte läuft gut und ist jetzt vorne</summary>
+    public static bool Uebernehmen(Mutex mx)
+    {
+        using var ich = Process.GetCurrentProcess();
+        foreach (var p in Process.GetProcessesByName(ich.ProcessName).Where(p => p.Id != ich.Id))
+        {
+            try
+            {
+                if (p.MainWindowHandle != IntPtr.Zero && p.Responding)
+                {
+                    if (IsIconic(p.MainWindowHandle)) ShowWindow(p.MainWindowHandle, 9);   // SW_RESTORE
+                    SetForegroundWindow(p.MainWindowHandle);
+                    return false;
+                }
+                if (DateTime.Now - p.StartTime < TimeSpan.FromSeconds(15)) return false;   // startet gerade erst (Doppelklick) → nicht stören
+                p.Kill(true); p.WaitForExit(5000);   // hängt oder hat kein Fenster mehr → beenden
+            }
+            catch { }
+        }
+        try { mx.WaitOne(5000); } catch (AbandonedMutexException) { }
+        return true;
     }
 }
 
@@ -55,12 +88,10 @@ public class MainForm : Form
 
     async Task CountBadges()
     {
-        var m = new Dictionary<string, Info>();
-        foreach (var g in links.Where(l => l.Project != "").GroupBy(l => l.Project))
-        {
-            var r = RepoOf(g.ToList()); if (r == null) continue;
-            try { m[g.Key] = await Gh.ProjectInfo(g.Key, r); } catch { }
-        }
+        // alle Projekte gleichzeitig abfragen statt nacheinander
+        var proj = links.Where(l => l.Project != "").GroupBy(l => l.Project).Select(g => (g.Key, Repo: RepoOf(g.ToList()))).Where(x => x.Repo != null).ToList();
+        var res = await Task.WhenAll(proj.Select(async x => { try { return await Gh.ProjectInfo(x.Key, x.Repo!); } catch { return null; } }));
+        var m = res.Where(i => i != null).ToDictionary(i => i!.Project, i => i!);
         infos = m;
         var total = m.Values.Sum(i => i.Unread);
         var bad = m.Values.Where(i => i.Build == "❌").Select(i => i.Project).ToList();
@@ -108,9 +139,17 @@ public class MainForm : Form
         var timer = new System.Windows.Forms.Timer { Interval = 15 * 60_000 };
         timer.Tick += async (_, _) => { await CheckUpdate(); await KommentareCheck(false); };
         timer.Start();
-        Activated += async (_, _) => { if (update == null) await CheckUpdate(); };
-        Load += async (_, _) =>
+        // Beim Zurückholen des Fensters höchstens alle 10 Min. nach Updates schauen (nicht bei jedem Klick ins Fenster)
+        var letzteUpdatePruefung = DateTime.MinValue;
+        Activated += async (_, _) =>
         {
+            if (update != null || DateTime.Now - letzteUpdatePruefung < TimeSpan.FromMinutes(10)) return;
+            letzteUpdatePruefung = DateTime.Now; await CheckUpdate();
+        };
+        // Erst nach dem Anzeigen laden: Fenster ist sofort da und bedienbar, Daten kommen nach
+        Shown += async (_, _) =>
+        {
+            letzteUpdatePruefung = DateTime.Now;
             Gh.Token = Store.Token;
             await EnsureOwner();
             await RefreshAll();
@@ -231,10 +270,14 @@ public class MainForm : Form
         var no = new Button { Text = "Abbrechen", DialogResult = DialogResult.Cancel, Location = new Point(360, 100), Width = 84, FlatStyle = FlatStyle.Flat };
         f.Controls.AddRange(new Control[] { l, t, ok, no });
         f.AcceptButton = ok; f.CancelButton = no;
-        return f.ShowDialog() == DialogResult.OK ? t.Text.Trim() : null;
+        return (Besitzer is { } b ? f.ShowDialog(b) : f.ShowDialog()) == DialogResult.OK ? t.Text.Trim() : null;
     }
 
-    internal static bool Ask(string q) => MessageBox.Show(Tr.T(q), "Link-Zentrale", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes;
+    /// <summary>Fenster für Rückfragen – damit Dialoge nie hinter dem Hauptfenster verschwinden (App wirkt sonst „eingefroren“)</summary>
+    internal static IWin32Window? Besitzer => Form.ActiveForm ?? Application.OpenForms.Cast<Form>().LastOrDefault(f => f.Visible);
+
+    internal static bool Ask(string q) => (Besitzer is { } b ? MessageBox.Show(b, Tr.T(q), "Link-Zentrale", MessageBoxButtons.YesNo, MessageBoxIcon.Warning)
+        : MessageBox.Show(Tr.T(q), "Link-Zentrale", MessageBoxButtons.YesNo, MessageBoxIcon.Warning)) == DialogResult.Yes;
 
     // ======================= Reiter 1: Links =======================
 

@@ -231,4 +231,23 @@ public class PflegeTests
         Assert.Equal("Schritt 3 von 8 · 25 % · 1:00", Auftrag.LaufText(3, 8, 2, 60));
         Assert.Equal("Schritt 1 von 0 · 0 % · 0:00", Auftrag.LaufText(1, 0, 0, 0));
     }
+
+    [Fact] public void Verschluesselung()
+    {
+        var key = new byte[32]; key[0] = 7;
+        var daten = System.Text.Encoding.UTF8.GetBytes("ghp_geheim");
+        byte[] Kaputt(byte[] d, bool zu) => throw new System.Security.Cryptography.CryptographicException("Zugriff verweigert");
+        byte[] Spiegel(byte[] d, bool zu) => d.Reverse().ToArray();
+        // DPAPI verweigert → Ersatzschlüssel, trotzdem lesbar
+        var f = Schutz.Zu(daten, Kaputt, () => key);
+        Assert.Equal(2, f[2]);
+        Assert.Equal(daten, Schutz.Auf(f, Kaputt, () => key));
+        // DPAPI geht → Kopf 1
+        var g = Schutz.Zu(daten, Spiegel, () => key);
+        Assert.Equal(1, g[2]); Assert.Equal(daten, Schutz.Auf(g, Spiegel, () => key));
+        // alte Datei ohne Kopf
+        Assert.Equal(daten, Schutz.Auf(daten.Reverse().ToArray(), Spiegel, () => key));
+        // falscher Schlüssel fällt auf
+        Assert.ThrowsAny<Exception>(() => Schutz.Auf(f, Kaputt, () => new byte[32]));
+    }
 }

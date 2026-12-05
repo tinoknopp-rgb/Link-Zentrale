@@ -34,6 +34,48 @@ public static class Logic
     public static int? TagCode(string tag) { var m = Regex.Match(tag, @"(\d+)$"); return m.Success ? int.Parse(m.Groups[1].Value) : null; }
 }
 
+// ======================= Verschlüsselung mit Ersatzweg =======================
+/// <summary>
+/// Token/Tresor verschlüsseln. Erst Windows-Schutz (DPAPI); geht der nicht („Zugriff verweigert“, z. B. durch Virenschutz
+/// oder Profil-Probleme), dann AES-GCM mit eigenem Schlüssel im Benutzerordner. Alte Dateien (reines DPAPI) bleiben lesbar.
+/// </summary>
+public static class Schutz
+{
+    static readonly byte[] KopfDpapi = { (byte)'L', (byte)'Z', 1 }, KopfAes = { (byte)'L', (byte)'Z', 2 };
+
+    /// <param name="dpapi">(Daten, verschlüsseln?) → Ergebnis; wirft bei Fehler</param>
+    /// <param name="schluessel">liefert den 32-Byte-Ersatzschlüssel (wird beim ersten Mal angelegt)</param>
+    public static byte[] Zu(byte[] daten, Func<byte[], bool, byte[]> dpapi, Func<byte[]> schluessel)
+    {
+        try { return [.. KopfDpapi, .. dpapi(daten, true)]; }
+        catch { return [.. KopfAes, .. AesZu(schluessel(), daten)]; }
+    }
+
+    public static byte[] Auf(byte[] f, Func<byte[], bool, byte[]> dpapi, Func<byte[]> schluessel)
+    {
+        if (f.Length > 3 && f[0] == 'L' && f[1] == 'Z' && f[2] == 1) return dpapi(f[3..], false);
+        if (f.Length > 3 && f[0] == 'L' && f[1] == 'Z' && f[2] == 2) return AesAuf(schluessel(), f[3..]);
+        return dpapi(f, false);   // alte Datei ohne Kopf
+    }
+
+    public static byte[] AesZu(byte[] key, byte[] daten)
+    {
+        var nonce = System.Security.Cryptography.RandomNumberGenerator.GetBytes(12);
+        var tag = new byte[16]; var c = new byte[daten.Length];
+        using var g = new System.Security.Cryptography.AesGcm(key, 16);
+        g.Encrypt(nonce, daten, c, tag);
+        return [.. nonce, .. tag, .. c];
+    }
+
+    public static byte[] AesAuf(byte[] key, byte[] f)
+    {
+        var p = new byte[f.Length - 28];
+        using var g = new System.Security.Cryptography.AesGcm(key, 16);
+        g.Decrypt(f[..12], f[28..], f[12..28], p);
+        return p;
+    }
+}
+
 // ======================= Auftrag von Claude =======================
 // EIN Code-Block (LZ-AUFTRAG), den die App selbst auf die richtigen Masken verteilt. Format: AUFTRAG.md
 

@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("LinkZentrale.Tests")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+0b0c112ad6c3a07e19d20d495a15c2ce1f677a16")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+c3ff799a19d9089aafaca5b2d58038f15024d2b0")]
 [assembly: System.Reflection.AssemblyProductAttribute("LinkZentrale.Tests")]
 [assembly: System.Reflection.AssemblyTitleAttribute("LinkZentrale.Tests")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

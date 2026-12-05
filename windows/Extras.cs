@@ -53,6 +53,9 @@ public static class Crash
 {
     static readonly string F = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Link-Zentrale", "crash.txt");
 
+    static readonly DateTime Start = DateTime.Now;
+    static bool offen;
+
     public static void Install()
     {
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
@@ -63,11 +66,21 @@ public static class Crash
     static void Handle(Exception? e)
     {
         try { Directory.CreateDirectory(Path.GetDirectoryName(F)!); File.WriteAllText(F, e?.ToString() ?? "?"); } catch { }
-        var hasOld = File.Exists(Gh.Backup);
-        var r = MessageBox.Show(Tr.T("Die Link-Zentrale hat einen Fehler. Der Bericht wird beim nächsten Start automatisch gesendet.") +
-                                (hasOld ? "\n\n" + Tr.T("Vorgänger-Version wiederherstellen?") : ""),
-            "Link-Zentrale", hasOld ? MessageBoxButtons.YesNo : MessageBoxButtons.OK, MessageBoxIcon.Error);
-        if (hasOld && r == DialogResult.Yes) Gh.Restore();
+        if (offen) return;   // nie mehrere Fehlerfenster übereinander
+        offen = true;
+        try
+        {
+            // Vorgänger nur anbieten, wenn die App gleich beim Start abstürzt – nicht bei einem Fehler mitten in der Arbeit
+            var hasOld = File.Exists(Gh.Backup) && DateTime.Now - Start < TimeSpan.FromSeconds(30);
+            var text = Tr.T("Die Link-Zentrale hat einen Fehler. Der Bericht wird beim nächsten Start automatisch gesendet.") +
+                       (hasOld ? "\n\n" + Tr.T("Vorgänger-Version wiederherstellen?") : "");
+            var knoepfe = hasOld ? MessageBoxButtons.YesNo : MessageBoxButtons.OK;
+            var r = MainForm.Besitzer is { } b
+                ? MessageBox.Show(b, text, "Link-Zentrale", knoepfe, MessageBoxIcon.Error)
+                : MessageBox.Show(text, "Link-Zentrale", knoepfe, MessageBoxIcon.Error, MessageBoxDefaultButton.Button1, MessageBoxOptions.DefaultDesktopOnly);
+            if (hasOld && r == DialogResult.Yes) Gh.Restore();
+        }
+        finally { offen = false; }
     }
 
     public static async Task SendPending()

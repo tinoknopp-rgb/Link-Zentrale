@@ -31,18 +31,34 @@ public static class Store
     static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Link-Zentrale");
     static string F(string n) => Path.Combine(Dir, n);
 
+    // Verschlüsselung: Windows-Schutz, bei „Zugriff verweigert“ Ersatzschlüssel (siehe Schutz in Logic.cs)
+    static byte[] Dpapi(byte[] d, bool zu) => zu ? ProtectedData.Protect(d, null, DataProtectionScope.CurrentUser) : ProtectedData.Unprotect(d, null, DataProtectionScope.CurrentUser);
+    static byte[] Schluessel()
+    {
+        var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Link-Zentrale");
+        var f = Path.Combine(dir, "schluessel.bin");
+        if (File.Exists(f)) { var k = File.ReadAllBytes(f); if (k.Length == 32) return k; }
+        Directory.CreateDirectory(dir);
+        var n = RandomNumberGenerator.GetBytes(32);
+        File.WriteAllBytes(f, n);
+        try { File.SetAttributes(f, FileAttributes.Hidden); } catch { }
+        return n;
+    }
+    static byte[] Zu(byte[] d) => Schutz.Zu(d, Dpapi, Schluessel);
+    static byte[] Auf(byte[] d) => Schutz.Auf(d, Dpapi, Schluessel);
+
     public static string Token
     {
         get
         {
-            try { return Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(F("token.bin")), null, DataProtectionScope.CurrentUser)); }
+            try { return Encoding.UTF8.GetString(Auf(File.ReadAllBytes(F("token.bin")))); }
             catch { return ""; }
         }
         set
         {
             Directory.CreateDirectory(Dir);
             if (string.IsNullOrWhiteSpace(value)) { try { File.Delete(F("token.bin")); } catch { } return; }
-            File.WriteAllBytes(F("token.bin"), ProtectedData.Protect(Encoding.UTF8.GetBytes(value), null, DataProtectionScope.CurrentUser));
+            File.WriteAllBytes(F("token.bin"), Zu(Encoding.UTF8.GetBytes(value)));
         }
     }
 
@@ -63,7 +79,7 @@ public static class Store
     /// <summary>Tresor für Aufträge: Secret-Werte (z. B. KEYSTORE_B64) einmal eingeben, danach automatisch (Windows-Schutz)</summary>
     static Dictionary<string, string> VaultAll()
     {
-        try { return JsonSerializer.Deserialize<Dictionary<string, string>>(Encoding.UTF8.GetString(ProtectedData.Unprotect(File.ReadAllBytes(F("vault.bin")), null, DataProtectionScope.CurrentUser))) ?? new(); }
+        try { return JsonSerializer.Deserialize<Dictionary<string, string>>(Encoding.UTF8.GetString(Auf(File.ReadAllBytes(F("vault.bin"))))) ?? new(); }
         catch { return new(); }
     }
     public static string Vault(string name) => VaultAll().GetValueOrDefault(name.ToUpperInvariant(), "");
@@ -71,7 +87,7 @@ public static class Store
     {
         var d = VaultAll(); d[name.ToUpperInvariant()] = value;
         Directory.CreateDirectory(Dir);
-        File.WriteAllBytes(F("vault.bin"), ProtectedData.Protect(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(d)), null, DataProtectionScope.CurrentUser));
+        File.WriteAllBytes(F("vault.bin"), Zu(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(d))));
     }
     public static int VaultCount => VaultAll().Count;
     public static void ClearVault() { try { File.Delete(F("vault.bin")); } catch { } }
@@ -141,12 +157,22 @@ public static class Gh
         if (USER == "") return new();
         var r = await Call("GET", $"/users/{USER}/repos?per_page=100&sort=pushed", auth: false);
         if (r.Code is < 200 or >= 300) throw new Exception($"GitHub nicht erreichbar ({r.Code})");
-        var outL = new List<Link>();
-        foreach (var repo in J(r).AsArray())
+        // Releases aller Repos gleichzeitig holen (max. 6 auf einmal) statt nacheinander – Start ist so viel schneller
+        var oeffentlich = J(r).AsArray().Where(x => !x!["private"]!.GetValue<bool>()).ToList();
+        using var tor = new SemaphoreSlim(6);
+        var latest = await Task.WhenAll(oeffentlich.Select(async x =>
         {
-            if (repo!["private"]!.GetValue<bool>()) continue;
+            await tor.WaitAsync();
+            try { return await Call("GET", $"/repos/{x!["full_name"]}/releases/latest", auth: false); }
+            catch { return new R(0, "", ""); }
+            finally { tor.Release(); }
+        }));
+        var outL = new List<Link>();
+        for (int k = 0; k < oeffentlich.Count; k++)
+        {
+            var repo = oeffentlich[k]!;
             var full = repo["full_name"]!.ToString();
-            var rr = await Call("GET", $"/repos/{full}/releases/latest", auth: false);
+            var rr = latest[k];
             if (rr.Code is < 200 or >= 300) continue;
             var rel = J(rr);
             var assets = rel["assets"]!.AsArray();
@@ -260,7 +286,8 @@ public static class Gh
         var cmd = Path.Combine(Path.GetTempPath(), "link-zentrale-update.cmd");
         await File.WriteAllTextAsync(cmd,
             "@echo off\r\n" +
-            "timeout /t 2 /nobreak >nul\r\n" +
+            // warten, bis die alte Link-Zentrale wirklich beendet ist (sonst ist die exe noch gesperrt)
+            $":warte\r\ntasklist /fi \"PID eq {Environment.ProcessId}\" | find \"{Environment.ProcessId}\" >nul && (timeout /t 1 /nobreak >nul & goto warte)\r\n" +
             $"copy /y \"{me}\" \"{Backup}\" >nul\r\n" +
             $"move /y \"{neu}\" \"{me}\" >nul\r\n" +
             $"start \"\" \"{me}\"\r\n" +
