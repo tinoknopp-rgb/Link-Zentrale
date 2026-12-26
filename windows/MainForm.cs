@@ -127,7 +127,17 @@ public class MainForm : Form
         var tLinks = new TabPage(Tr.T("🔗 Links")) { BackColor = BG };
         var tTools = new TabPage(Tr.T("🛠 Werkzeuge")) { BackColor = BG };
         tLinks.Controls.Add(Page(BuildLinks()));
-        tTools.Controls.Add(Page(BuildTools()));
+        // Werkzeuge erst beim ersten Öffnen bauen (hunderte Steuerelemente) – das Fenster ist so beim Start sofort da
+        var toolsGebaut = false;
+        tabs.Selecting += (_, e) =>
+        {
+            if (toolsGebaut || e.TabPage != tTools) return;
+            toolsGebaut = true;
+            UseWaitCursor = true; tTools.SuspendLayout();
+            try { tTools.Controls.Add(Page(BuildTools())); }
+            finally { tTools.ResumeLayout(); UseWaitCursor = false; }
+            if (cbRepo.SelectedItem is Repo r && repo == null) { repo = r; _ = LoadRepo(); } else UpdateTargets();
+        };
         tabs.TabPages.AddRange(new[] { tLinks, tTools });
 
         Controls.Add(tabs);

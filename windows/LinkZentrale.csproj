@@ -13,7 +13,10 @@
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <!-- Schneller Start: nicht komprimieren (sonst wird bei jedem Start alles entpackt) und vorkompilieren (ReadyToRun) -->
+    <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <TieredPGO>true</TieredPGO>
     <DebugType>none</DebugType>
   </PropertyGroup>
   <ItemGroup>
